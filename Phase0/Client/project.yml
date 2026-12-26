@@ -1,0 +1,15 @@
+name: Phase0Client
+options: {bundleIdPrefix: com.smanke, deploymentTarget: {iOS: "18.0", tvOS: "18.0"}}
+settings: {base: {SWIFT_VERSION: "5.0", DEVELOPMENT_TEAM: 32CWL275JJ, CODE_SIGN_STYLE: Automatic, GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.smanke.VideoVaultPhase0, MARKETING_VERSION: "0.1", CURRENT_PROJECT_VERSION: "1"}}
+targets:
+  Phase0iOS: &t
+    type: application
+    platform: iOS
+    sources: [App.swift, ../Sources/Link]
+    info:
+      path: gen/iOS.plist
+      properties: &i {CFBundleDisplayName: VV Phase 0, UILaunchScreen: {}, NSLocalNetworkUsageDescription: Connects to your Mac to test streaming., NSFaceIDUsageDescription: Approves unlocking your Apple TV., NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}
+  Phase0tvOS:
+    <<: *t
+    platform: tvOS
+    info: {path: gen/tvOS.plist, properties: *i}
