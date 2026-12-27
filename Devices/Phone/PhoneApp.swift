@@ -65,11 +65,13 @@ struct FaceKeys: PhoneKeys {
     }
     private func run(_ what: String, _ f: @escaping () async throws -> Void) { guard busy == nil else { return }; busy = what; note = nil; good = nil; Task { do { try await f() } catch LAError.userCancel { } catch LAError.appCancel { } catch LAError.systemCancel { } catch { note = error.localizedDescription; Debug.log("ERROR \(error)") }; busy = nil } }
     private func pair(_ c: HostCode) {
-        run("Say yes on the Mac to finish pairing.") { [self] in
+        run("Compare this number with the one on the Mac, then click Pair there.") { [self] in
             guard let me else { return }; _ = try await FaceKeysCheck.available(); try FaceKeys.make()
-            let p = try await PhoneLink.pair(c, me: me, name: UIDevice.current.name, keys: FaceKeys()); Store.paired = p; link = p.link(me); isPaired = true; good = "Paired with your Mac."; Debug.log("PAIRED")
+            let k = try FaceKeys(); check = PhoneLink.check(c, me: me, keys: k); defer { check = nil }
+            let p = try await PhoneLink.pair(c, me: me, name: UIDevice.current.name, keys: k); Store.paired = p; link = p.link(me); isPaired = true; good = "Paired with your Mac."; Debug.log("PAIRED")
         }
     }
+    @Published var check: String?
     func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: FaceKeys.confirmed("Add \(c.name)")); good = "\(c.name) is paired. It connects in a few seconds."; Debug.log("ADDED") } }
     func answer(_ a: Waiting.Ask, _ yes: Bool) {
         run(yes ? "Unlocking…" : "Refusing…") { [self] in
@@ -98,7 +100,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let b = model.busy { Section { HStack(spacing: 12) { ProgressView(); Text(b) } } }
+                if let b = model.busy { Section { HStack(spacing: 12) { ProgressView(); Text(b) }; if let n = model.check { Text(n).font(.system(size: 40, weight: .semibold, design: .monospaced)).frame(maxWidth: .infinity) } } }
                 if let n = model.note { Section { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) } }
                 if let g = model.good { Section { Label(g, systemImage: "checkmark.circle.fill").foregroundStyle(.green) } }
                 if !model.isPaired {

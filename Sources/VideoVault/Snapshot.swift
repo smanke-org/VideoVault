@@ -56,7 +56,7 @@ enum Snapshot {
     }
     static func run(_ out: URL, _ fx: URL) async throws {
         let m = AppModel.shared, l = m.library, words = ["river", "copper", "lantern", "maple", "orbit", "velvet", "harbor", "pencil"], pw = "test library password", main = MainWindow.shared.window
-        let disk = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_DIR"]!)
+        let disk = URL(fileURLWithPath: TestEnv["VIDEOVAULT_TEST_DIR"]!)
         func dir(_ n: String) throws -> URL { let u = disk.appending(path: n); try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u }
         await shot(main, "01-welcome", out); await host(CreateView {}, "02-password", out)
         await host(Page(symbol: "lifepreserver", title: "Emergency Words", text: "If you ever lose your password, these eight words are the only other way in.") { EmergencyWords(words: words, busy: false) {} }, "03-words", out)
@@ -75,6 +75,9 @@ enum Snapshot {
             if let f = l.videos.first(where: { $0.id == v.id }), let c = f.clip, let d = await l.bytes(c, of: f) { let p = ClipPlayer(d), w = NSWindow(contentViewController: NSHostingController(rootView: LayerView(layer: p.layer))); w.setContentSize(NSSize(width: 320, height: 180)); w.isReleasedWhenClosed = false; await window(w, "19-clip", out); p.stop(); w.close() }; print("history: \(l.videos.first { $0.id == v.id }!.position ?? -1)")
         }
         for t in ["General", "Security", "Storage", "Devices"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
+        // A library file on the drive that this library can't confirm: same length, another owner's numbers.
+        let theirs = URL(fileURLWithPath: l.locations[0].path).appending(path: "library.vvault"); await l.syncNow(); var raw = try Data(contentsOf: theirs)
+        if let r = raw.range(of: Data("\"epoch\":1".utf8)) { raw.replaceSubrange(r, with: Data("\"epoch\":9".utf8)); try raw.write(to: theirs); await l.syncNow(); SettingsWindow.shared.show(tab: "Storage"); await shot(SettingsWindow.shared.window, "09b-replaced", out); print("disputed: \(l.disputed.count) \(l.state)"); try await l.putBack(l.locations[0].id); print("put back: \(l.disputed.count)") } else { print("NO EPOCH") }
         await host(ChangeSheet(words: false) {}, "10-change-password", out, NSSize(width: 440, height: 320))
         HelpWindow.shared.show(topic: "passwords"); await shot(HelpWindow.shared.window, "11-help", out); AppInfo.showAbout(); await shot(NSApp.windows.first { $0.title.contains("About") }, "12-about", out)
         m.lock(); await shot(main, "13-locked", out); print("locked: \(l.state) videos in memory: \(l.videos.count)")

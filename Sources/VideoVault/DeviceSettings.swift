@@ -30,7 +30,7 @@ struct DeviceSettings: View {
                     }
                 }
                 if let n = h.newPhone {
-                    VStack(alignment: .leading, spacing: 8) { Text("Pair with “\(n.name)”?").font(.headline); Caption("It will be able to unlock this library with its Face ID and let Apple TVs in. Only accept the iPhone in your hand."); HStack { Button("Don't Pair") { h.answerPhone(false) }; Button("Pair") { h.answerPhone(true) }.buttonStyle(.borderedProminent) } }
+                    VStack(alignment: .leading, spacing: 8) { Text("Pair with “\(n.name)”?").font(.headline); Caption("It will be able to unlock this library with its Face ID and let Apple TVs in. Pair only if your iPhone shows this same number:"); Text(n.check).font(.system(size: 28, weight: .semibold, design: .monospaced)).textSelection(.disabled); HStack { Button("Don't Pair") { h.answerPhone(false) }; Button("Pair") { h.answerPhone(true) }.buttonStyle(.borderedProminent) } }
                 } else if let c = h.code {
                     HStack(alignment: .top, spacing: 16) {
                         if let q = Self.code(LinkCode.text(c, "host")) { Image(decorative: q, scale: 1).interpolation(.none).resizable().frame(width: 190, height: 190).padding(8).background(.white, in: .rect(cornerRadius: 8)).accessibilityLabel("Pairing code") }

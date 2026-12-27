@@ -40,7 +40,7 @@ struct EmergencyWords: View {
             Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 8) { ForEach(0..<4, id: \.self) { r in GridRow { ForEach([r, r + 4], id: \.self) { i in
                 HStack { Text("\(i + 1)").foregroundStyle(.secondary).monospacedDigit(); Text(words[i]).font(.title3.weight(.medium)) } } } } }
                 .padding(16).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-            Text("Write these down and keep them somewhere safe. They aren't saved and won't be shown again.").font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Text("Write these down and keep them somewhere safe. They aren't saved and won't be shown again. If you print them, use a printer you trust: the page passes through the Mac's print queue.").font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             HStack { Button("Print…") { printWords() }; Button("I've Written Them Down") { typing = true }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction) }
         } else {
             TextField("Type the eight words, in order", text: $typed, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(2...3).autocorrectionDisabled()

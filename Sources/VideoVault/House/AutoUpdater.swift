@@ -48,9 +48,9 @@ final class AutoUpdater: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     // Overridable for testing, so a run doesn't take half an hour.
     /// When set, the number of seconds between checks, in place of the chosen interval.
-    private let testCheckInterval = ProcessInfo.processInfo.environment["VIDEOVAULT_UPDATE_CHECK_SECONDS"].flatMap(Double.init)
+    private let testCheckInterval = TestEnv["VIDEOVAULT_UPDATE_CHECK_SECONDS"].flatMap(Double.init)
     private var checkInterval: TimeInterval { testCheckInterval ?? interval.seconds }
-    private let userIdle = TimeInterval(ProcessInfo.processInfo.environment["VIDEOVAULT_UPDATE_USER_IDLE_SECONDS"].flatMap(Double.init) ?? 2 * 60)
+    private let userIdle = TimeInterval(TestEnv["VIDEOVAULT_UPDATE_USER_IDLE_SECONDS"].flatMap(Double.init) ?? 2 * 60)
 
     private static let installedFromKey = "update.autoInstalledFrom"
     private static let notifiedVersionKey = "update.notifiedVersion"

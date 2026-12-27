@@ -101,20 +101,38 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         // Saying no on the Mac pairs nothing, and the code is used up.
         code.secret = good; let c2 = code; async let p = fails { _ = try await PhoneLink.pair(c2, me: x, name: "X", keys: SoftKeys()) }; #expect(await until(5) { r.host.newPhone != nil }); r.host.answerPhone(false); #expect(await p); #expect(r.lib.devices.count == 2); #expect(r.host.code == nil)
         // While locked, a device added to the unlocked list by hand gets no further than the library's own list.
-        r.lib.lock(); var f = try #require(r.lib.readDeviceFile()); f.devices.append(Device(id: x.id, name: "Fake TV", kind: .tv)); try LibraryFile.write(JSONEncoder().encode(f), to: r.lib.folder.appending(path: "devices.json")); r.host.stop(); r.host.start(); try await Task.sleep(for: .milliseconds(300))
+        r.lib.lock(); var f = try #require(r.lib.readDeviceFile()); f.devices.append(Device(id: x.id, name: "Fake TV", kind: .tv)); let df = r.lib.folder.appending(path: "devices.json"); try LibraryFile.write(JSONEncoder().encode(f), to: df); #expect(r.lib.readDeviceFile() == nil)   // written by another program: ignored
+        try r.lib.writeLocal(JSONEncoder().encode(f), to: df); r.host.stop(); r.host.start(); try await Task.sleep(for: .milliseconds(300))
         let fake = HostLink(me: x, host: hostID, port: r.host.port, hosts: at), ft: UnlockTicket = try await fake.call("/unlock/ask"), w2: Waiting = try await r.phoneLink.call("/waiting"); #expect(await fails { try await PhoneLink.answer(w2.asks[0], allow: true, w2, r.phoneLink, keys: r.keys) }); #expect(r.host.sessions.isEmpty)
         #expect(await fails { let u: UnlockResult = try await fake.call("/unlock/result/\(ft.id)"); if u.token == nil { throw LinkError.locked } })
         await r.done()
+    }
+    @Test func strangersCantCrashOrLinger() async throws {
+        let r = try Rig(); try await r.ready(); let stranger = try LinkIdentity(.init()); #expect(await fails { _ = try await HostLink(me: stranger, host: r.lib.hostIdentity()!.id, port: r.host.port, hosts: ["127.0.0.1"]).data("/hello") })
+        try r.host.startPairing(); let c = try #require(r.host.code), l = HostLink(me: stranger, host: c.id, port: c.port, hosts: ["127.0.0.1"])
+        for n in [0, 64, 300, 40_000] { #expect(await fails { _ = try await l.data("/pair/phone", try JSONEncoder().encode(PhonePairing(name: "x", approve: Data(count: n), unlock: Data(count: n), proof: Data(count: 32)))) }) }
+        #expect(r.host.code != nil && r.host.newPhone == nil)
+        // The number on both screens is the same for the real iPhone, and different for anyone else's keys.
+        let mine = PhoneLink.check(c, me: r.phone, keys: r.keys); #expect(mine == PhoneLink.check(c, me: r.phone, keys: r.keys)); #expect(mine.count == 7); #expect(mine != PhoneLink.check(c, me: stranger, keys: SoftKeys()))
+        // Silent connections are limited, and paired devices still get through.
+        var idle: [NWConnection] = []; for _ in 0..<60 { let k = NWConnection(host: "127.0.0.1", port: .init(rawValue: r.host.port)!, using: .tcp); k.start(queue: .global()); idle.append(k) }; try await Task.sleep(for: .milliseconds(300))
+        #expect(await until(12) { false } == false); _ = try await r.tvLink.data("/hello"); idle.forEach { $0.cancel() }; await r.done()
     }
     @Test func pinRemovalAndEmergency() async throws {
         let r = try Rig(); try await r.ready(); #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "123456")) as UnlockResult) })
         try r.lib.setPIN("246810"); #expect(try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "246810")) as UnlockResult).token != nil)
         for _ in 0..<5 { #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "000000")) as UnlockResult) }) }
         #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "246810")) as UnlockResult) })   // locked out, even when right
+        #expect(r.lib.devices.first { $0.id == r.tv.id }?.wrongPINs == 5)   // kept in the library, so a restart doesn't give more tries
         _ = try await r.letIn(); #expect(try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "246810")) as UnlockResult).token != nil)
+        r.host.pinAllowed = { false }; #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "246810")) as UnlockResult) }); r.host.pinAllowed = { true }
+        // The files used while locked say nothing without this app's own secret.
+        for n in ["devices.json", "host-key.json"] { let d = try Data(contentsOf: r.lib.folder.appending(path: n)); #expect(d.range(of: Data("Den TV".utf8)) == nil && (try? JSONSerialization.jsonObject(with: d)) == nil) }
+        #expect(r.lib.readDeviceFile()?.devices.count == 2); try fm.removeItem(at: r.lib.folder.appending(path: "test-secret")); #expect(r.lib.readDeviceFile() == nil); try r.lib.renameDevice(r.tv.id, to: "Den TV 2"); #expect(r.lib.readDeviceFile()?.devices.count == 2)
+        let was = try #require(r.lib.openParts).1
         // Nothing readable about devices' keys or the host's key sits next to the library.
         let k = try #require(try r.lib.hostIdentity()).key.rawRepresentation; for f in try fm.contentsOfDirectory(at: r.lib.folder, includingPropertiesForKeys: nil) { let d = try Data(contentsOf: f); #expect(d.range(of: k) == nil && d.range(of: Data(k.base64EncodedString().utf8)) == nil) }
-        let phone = try #require(r.lib.devices.first { $0.kind == .phone }); try r.lib.removeDevice(phone.id); try await Task.sleep(for: .milliseconds(200)); #expect(await fails { _ = try await r.phoneLink.data("/hello") }); #expect(r.lib.readDeviceFile()?.slots.isEmpty == true)
+        let phone = try #require(r.lib.devices.first { $0.kind == .phone }); try r.lib.removeDevice(phone.id); #expect(try #require(r.lib.openParts).1 != was); try await Task.sleep(for: .milliseconds(200)); #expect(await fails { _ = try await r.phoneLink.data("/hello") }); #expect(r.lib.readDeviceFile()?.slots.isEmpty == true)
         try r.lib.removeDevice(r.tv.id); #expect(await until(2) { r.host.sessions.isEmpty }); #expect(await fails { _ = try await r.tvLink.data("/hello") })
         await r.done()
     }

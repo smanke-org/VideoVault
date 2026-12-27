@@ -5,7 +5,7 @@ import VaultCore
 
 /// What the windows share: the library, the import queue, and when to lock.
 final class AppModel: ObservableObject {
-    static let isTest = !(ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_DIR"] ?? "").isEmpty
+    static let isTest = !(TestEnv["VIDEOVAULT_TEST_DIR"] ?? "").isEmpty
     static let shared = AppModel()
 
     let library: Library, queue: ImportQueue, host: RemoteHost
@@ -25,22 +25,22 @@ final class AppModel: ObservableObject {
 
     private init() {
         do {
-            if Self.isTest { library = try Library(folder: URL(fileURLWithPath: ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_DIR"]!)) } else { library = try Library() }
+            if Self.isTest { library = try Library(folder: URL(fileURLWithPath: TestEnv["VIDEOVAULT_TEST_DIR"]!)) } else { library = try Library(secret: KeychainSecret()) }
         } catch {
             let a = NSAlert(); a.messageText = "VideoVault can't open its folder"; a.informativeText = error.localizedDescription; a.runModal(); exit(1)
         }
-        queue = ImportQueue(library); host = RemoteHost(library, port: UInt16(ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_PORT"] ?? "") ?? RemoteHost.defaultPort)
+        queue = ImportQueue(library); host = RemoteHost(library, port: UInt16(TestEnv["VIDEOVAULT_TEST_PORT"] ?? "") ?? RemoteHost.defaultPort)
         library.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
         queue.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
         host.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
     }
 
     /// Brings serving in line with the settings.
-    func applyHost() { let s = AppSettings.shared; queue.convertSound = s.convertAudio; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !Self.isTest || ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices { host.stop() } }
+    func applyHost() { let s = AppSettings.shared; queue.convertSound = s.convertAudio; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !Self.isTest || TestEnv["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices { host.stop() } }
 
     func start() {
         // An iPhone can open the library for a TV. This Mac's own window stays locked.
-        host.willOpen = { [weak self] in self?.isCovered = $0 }; applyHost()
+        host.willOpen = { [weak self] in self?.isCovered = $0 }; host.pinAllowed = { [weak self] in self?.isCovered == false }; applyHost()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in self?.lastUse = Date(); return e }
         let ws = NSWorkspace.shared.notificationCenter
         ws.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in self?.host.endAll(); self?.lock() }.store(in: &watchers)
@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }; beats += 1; self.coveredBeats = self.isCovered ? self.coveredBeats + 1 : 0
             let limit = AppSettings.shared.autoLockMinutes
             if limit > 0, self.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { self.lock() }
-            if self.isCovered, !self.queue.isBusy, !self.host.isServing, self.coveredBeats > 1 { self.isCovered = false; self.library.lock() }
+            if self.isCovered, !self.queue.isBusy, !self.host.isServing, self.coveredBeats > 1 { self.isCovered = false; self.queue.clearFinished(); self.library.lock() }
             if self.player?.isPlaying == true { self.lastUse = Date(); if beats % 6 == 0 { self.saveHistory() } }
             self.background()
             if beats % 3 == 0 { Task { await self.library.refreshLocations() } }

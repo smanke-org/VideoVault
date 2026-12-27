@@ -31,9 +31,11 @@ public struct Approval: Codable { public var id: UUID, allow: Bool, signature: D
 public struct PINEntry: Codable { public var pin: String; public init(pin: String) { self.pin = pin } }
 
 public enum LinkProof {
-    static func mac(_ secret: Data, _ label: String, _ parts: [Data]) -> Data { Data(HMAC<SHA256>.authenticationCode(for: parts.reduce(Data(label.utf8)) { $0 + Data([UInt8($1.count)]) + $1 }, using: SymmetricKey(data: secret))) }
+    static func mac(_ secret: Data, _ label: String, _ parts: [Data]) -> Data { Data(HMAC<SHA256>.authenticationCode(for: parts.reduce(Data(label.utf8)) { $0 + withUnsafeBytes(of: UInt32(clamping: $1.count).bigEndian) { Data($0) } + $1 }, using: SymmetricKey(data: secret))) }
     /// The iPhone proves it saw the Mac's code, and ties its own keys to that.
     public static func phone(_ secret: Data, host: Data, device: Data, approve: Data, unlock: Data) -> Data { mac(secret, "phone", [host, device, approve, unlock]) }
+    /// Six digits shown on the Mac and the iPhone. They only match when the Mac is talking to that very iPhone, not to someone who photographed the code.
+    public static func check(_ secret: Data, host: Data, device: Data, approve: Data, unlock: Data) -> String { let n = mac(secret, "check", [host, device, approve, unlock]).prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } % 1_000_000, s = String(format: "%06d", Int(n)); return s.prefix(3) + " " + s.suffix(3) }
     /// The Mac proves to a TV that the iPhone passed on the TV's code.
     public static func host(_ secret: Data, host: Data, tv: Data) -> Data { mac(secret, "host", [host, tv]) }
     public static func matches(_ a: Data, _ b: Data) -> Bool { a.count == b.count && zip(a, b).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0 }

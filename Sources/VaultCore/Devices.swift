@@ -8,6 +8,8 @@ public struct Device: Codable, Hashable, Identifiable, Sendable {
     public var id: Data, name: String, kind: Kind, added = Date()
     /// An iPhone's two protected keys. One signs approvals, the other opens its copy of the library key. Both need Face ID.
     var approve: Data?, unlock: Data?
+    /// Wrong PINs since this Apple TV was last let in.
+    @Added var wrongPINs = 0
 }
 
 /// What this Mac needs before the library is open: who may ask, and each iPhone's locked copy of the library key.
@@ -25,20 +27,20 @@ struct DeviceFile: Codable {
 }
 
 /// This Mac's side of the connection has to work while the library is locked, so its key is also kept here,
-/// tied to this Mac's Secure Enclave. Copied anywhere else, the file is useless.
+/// tied to this Mac's Secure Enclave and sealed with this app's own secret (see `LocalSecret`). Another Mac or another program can't use it.
 enum HostKeyFile {
     private struct Sealed: Codable { var enclave: Data? = nil, ephemeral: Data? = nil, body: Data }
     private static func wrap(_ s: SharedSecret) -> SymmetricKey { s.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("VideoVault host".utf8), outputByteCount: 32) }
-    static func write(_ key: Data, to u: URL) throws {
+    static func seal(_ key: Data) throws -> Data {
         var out = Sealed(body: key)
         if SecureEnclave.isAvailable {
             let k = try SecureEnclave.P256.KeyAgreement.PrivateKey(), e = P256.KeyAgreement.PrivateKey()
             out = Sealed(enclave: k.dataRepresentation, ephemeral: e.publicKey.x963Representation, body: try AES.GCM.seal(key, using: wrap(try e.sharedSecretFromKeyAgreement(with: k.publicKey))).combined!)
         }
-        try LibraryFile.write(JSONEncoder().encode(out), to: u)
+        return try JSONEncoder().encode(out)
     }
-    static func read(_ u: URL) throws -> Data {
-        let s = try JSONDecoder().decode(Sealed.self, from: Data(contentsOf: u)); guard let k = s.enclave, let e = s.ephemeral else { return s.body }
+    static func read(_ d: Data) throws -> Data {
+        let s = try JSONDecoder().decode(Sealed.self, from: d); guard let k = s.enclave, let e = s.ephemeral else { return s.body }
         let p = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: k)
         return try AES.GCM.open(AES.GCM.SealedBox(combined: s.body), using: wrap(try p.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: e))))
     }
@@ -47,15 +49,15 @@ enum HostKeyFile {
 extension Library {
     private var deviceFile: URL { folder.appending(path: "devices.json") }
     private var hostKeyFile: URL { folder.appending(path: "host-key.json") }
-    func readDeviceFile() -> DeviceFile? { (try? Data(contentsOf: deviceFile)).flatMap { try? JSONDecoder().decode(DeviceFile.self, from: $0) } }
+    func readDeviceFile() -> DeviceFile? { readLocal(deviceFile).flatMap { try? JSONDecoder().decode(DeviceFile.self, from: $0) } }
     func removeDeviceFiles() { for f in [deviceFile, hostKeyFile] { try? FileManager.default.removeItem(at: f) } }
 
     /// Brings the files used while locked in line with the library. Each iPhone's copy of the key is locked afresh.
     func writeDeviceFile() {
         guard let (id, key, c) = openParts else { return }
         if c.devices.isEmpty { try? FileManager.default.removeItem(at: deviceFile); return }
-        if let d = try? JSONEncoder().encode(DeviceFile.make(c, library: id, key: key)) { try? LibraryFile.write(d, to: deviceFile) }
-        if let k = c.hostKey, (try? HostKeyFile.read(hostKeyFile)) != k { try? HostKeyFile.write(k, to: hostKeyFile) }
+        if let d = try? JSONEncoder().encode(DeviceFile.make(c, library: id, key: key)) { try? writeLocal(d, to: deviceFile) }
+        if let k = c.hostKey, readLocal(hostKeyFile).flatMap({ try? HostKeyFile.read($0) }) != k, let d = try? HostKeyFile.seal(k) { try? writeLocal(d, to: hostKeyFile) }
     }
     /// The identity devices know this library's host by. It moves with the library to a new Mac.
     func hostIdentity() throws -> LinkIdentity? {
@@ -63,12 +65,16 @@ extension Library {
             if let k = c.hostKey { return try LinkIdentity(P256.Signing.PrivateKey(rawRepresentation: k)) }
             let k = P256.Signing.PrivateKey(); try change { $0.hostKey = k.rawRepresentation }; return try LinkIdentity(k)
         }
-        guard let k = try? HostKeyFile.read(hostKeyFile) else { return nil }
+        guard let k = readLocal(hostKeyFile).flatMap({ try? HostKeyFile.read($0) }) else { return nil }
         return try LinkIdentity(P256.Signing.PrivateKey(rawRepresentation: k))
     }
     func addDevice(_ d: Device) throws { try change { c in c.devices.removeAll { $0.id == d.id }; c.devices.append(d) }; writeDeviceFile() }
+    func countPIN(_ id: Data, _ n: Int) throws { guard devices.first(where: { $0.id == id })?.wrongPINs != n else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].wrongPINs = n } } }
     public func renameDevice(_ id: Data, to n: String) throws { let t = n.trimmingCharacters(in: .whitespacesAndNewlines); guard !t.isEmpty else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].name = t } }; writeDeviceFile() }
-    public func removeDevice(_ id: Data) throws { try change { $0.devices.removeAll { $0.id == id } }; removePrevious(); writeDeviceFile() }
+    /// An iPhone could open its own copy of the key, so the key changes with it. An Apple TV never had one.
+    public func removeDevice(_ id: Data) throws {
+        if devices.first(where: { $0.id == id })?.kind == .phone { try rekey({ _ in }) { $0.devices.removeAll { $0.id == id } } } else { try change { $0.devices.removeAll { $0.id == id } }; removePrevious(); writeDeviceFile() }
+    }
     /// For Apple TVs when no iPhone is at hand. Nil turns it off.
     public func setPIN(_ p: String?) throws {
         if let p, p.count < 6 || p.count > 12 || !p.allSatisfy({ $0.isASCII && $0.isNumber }) { throw VaultError.io("Use 6 to 12 digits.") }

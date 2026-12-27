@@ -28,7 +28,7 @@ import LocalAuthentication
     var openParts: (UUID, SymmetricKey, Catalog)? { guard state == .open, let header, let key else { return nil }; return (header.library, key, catalog) }
     func removePrevious() { try? FileManager.default.removeItem(at: previous) }
 
-    let folder: URL, hostID: UUID
+    let folder: URL, hostID: UUID, secret: LocalSecret
     private var header: Header?, key: SymmetricKey?, catalog = Catalog(), found: [UUID: URL] = [:]
     private var syncTask: Task<Void, Never>?, syncAgain = false
     /// Tests use a cheaper password check.
@@ -41,8 +41,8 @@ import LocalAuthentication
 
     public nonisolated static var defaultFolder: URL { URL.applicationSupportDirectory.appending(path: "VideoVault") }
 
-    public init(folder: URL = Library.defaultFolder) throws {
-        self.folder = folder
+    public init(folder: URL = Library.defaultFolder, secret: LocalSecret? = nil) throws {
+        self.folder = folder; self.secret = secret ?? FolderSecret(folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let idFile = folder.appending(path: "this-mac")
         if let s = try? String(contentsOf: idFile, encoding: .utf8), let id = UUID(uuidString: s) { hostID = id }
@@ -67,7 +67,7 @@ import LocalAuthentication
         let place = try await Self.prepare(parent, library: id)
         header = Header(library: id, epoch: 1, generation: 0, host: hostID, slots: slots); key = k; catalog = Catalog(); catalog.locations = [place.0]; found = [place.0.id: place.1]
         do { try save() } catch { try? FileManager.default.removeItem(at: place.1); forget(); throw error }
-        try? FileManager.default.removeItem(at: movedFile); removeTouchID(); state = .open; publish(); for l in catalog.locations { status[l.id] = .connected }; await refreshLocations(); await syncNow()
+        removeTouchID(); state = .open; publish(); for l in catalog.locations { status[l.id] = .connected }; await refreshLocations(); await syncNow()
     }
 
     nonisolated static func prepare(_ parent: URL, library: UUID, named: String = Folder.name) async throws -> (Location, URL) {
@@ -109,9 +109,9 @@ import LocalAuthentication
     }
 
     public func unlockWithTouchID(_ context: LAContext) async throws {
-        let (t, u, p) = (touchFile, file, previous)
+        let (t, u, p) = (readLocal(touchFile), file, previous); guard let t else { throw VaultError.touchID("Use your password.") }
         let (h, k, c) = try await Task.detached { () -> (Header, SymmetricKey, Catalog) in
-            let slot = try JSONDecoder().decode(TouchIDSlot.self, from: Data(contentsOf: t)), k = try slot.open(context)
+            let slot = try JSONDecoder().decode(TouchIDSlot.self, from: t), k = try slot.open(context)
             let (h, c) = try (try? LibraryFile.decode(Data(contentsOf: u), key: k)) ?? LibraryFile.decode(Data(contentsOf: p), key: k)
             guard h.library == slot.library else { throw VaultError.touchID("Use your password.") }
             return (h, k, c)
@@ -135,7 +135,7 @@ import LocalAuthentication
     public func setTouchID(_ on: Bool) throws {
         guard on else { return removeTouchID() }
         guard state == .open, let key, let header else { throw VaultError.locked }
-        try LibraryFile.write(JSONEncoder().encode(TouchIDSlot.make(key, library: header.library)), to: touchFile); hasTouchID = true
+        try writeLocal(JSONEncoder().encode(TouchIDSlot.make(key, library: header.library)), to: touchFile); hasTouchID = true
     }
     private func removeTouchID() { try? FileManager.default.removeItem(at: touchFile); hasTouchID = false }
 
@@ -152,7 +152,7 @@ import LocalAuthentication
     private var lastSync: Task<Void, Never>?
     /// Waits for saving that was still going on when the library locked. Call before quitting.
     public func settle() async { await lastSync?.value; lastSync = nil }
-    private func forget() { key = nil; header = nil; catalog = Catalog(); videos = []; locations = []; lastBatch = nil; backup = nil; devices = []; hasPIN = false; backupProgress = nil; found = [:]; status = [:]; free = [:]; state = .locked }
+    private func forget() { key = nil; header = nil; catalog = Catalog(); videos = []; locations = []; lastBatch = nil; backup = nil; devices = []; hasPIN = false; backupProgress = nil; found = [:]; status = [:]; free = [:]; disputed = []; state = .locked }
 
     /// Confirms who is there without reopening anything, for a window locked while an import runs.
     public func check(password: String) async throws {
@@ -160,8 +160,8 @@ import LocalAuthentication
         _ = try await Task.detached { try slot.open(password, library: h.library) }.value
     }
     public func checkTouchID(_ context: LAContext) async throws {
-        let t = touchFile, k = key?.data
-        guard try await Task.detached(operation: { try JSONDecoder().decode(TouchIDSlot.self, from: Data(contentsOf: t)).open(context).data }).value == k else { throw VaultError.touchID("Use your password.") }
+        guard let t = readLocal(touchFile) else { throw VaultError.touchID("Use your password.") }; let k = key?.data
+        guard try await Task.detached(operation: { try JSONDecoder().decode(TouchIDSlot.self, from: t).open(context).data }).value == k else { throw VaultError.touchID("Use your password.") }
     }
 
     // MARK: Passwords
@@ -179,9 +179,14 @@ import LocalAuthentication
         let (m, p) = memory, id = h.library, old = h.slots.first { $0.kind == .everyday }
         let slot = try await Task.detached { _ = try old?.open(current, library: id); return try Slot.make(new, kind: kind, key: k, library: id, memory: m, passes: p) }.value
         guard state == .open, header != nil else { throw VaultError.locked }
-        header!.slots.removeAll { $0.kind == kind }; header!.slots.append(slot)
-        try save(); try? FileManager.default.removeItem(at: previous)   // it still answers to the old password
-        await syncNow()
+        try rekey { $0.removeAll { $0.kind == kind }; $0.append(slot) }; await syncNow()
+    }
+    /// Gives the library a new key, so an older copy of the library file can't be used to read what comes after it. Only the catalog is encrypted again; the videos have keys of their own.
+    func rekey(_ f: (inout [Slot]) -> Void = { _ in }, _ edit: (inout Catalog) -> Void = { _ in }) throws {
+        guard state == .open, var h = header, let was = key else { throw VaultError.locked }
+        let k = SymmetricKey(size: .bits256), old = (h, was, catalog); f(&h.slots); h.slots = try h.slots.map { try $0.holding(k, library: h.library) }
+        edit(&catalog); header = h; key = k; do { try save() } catch { (header, key, catalog) = (old.0, old.1, old.2); throw error }
+        removePrevious(); if hasTouchID { do { try setTouchID(true) } catch { removeTouchID() } }; writeDeviceFile(); scheduleSync()
     }
 
     /// After an emergency unlock: a new library key, a new password and new words. Everything set up before stops working,
@@ -213,17 +218,20 @@ import LocalAuthentication
         if state == .locked, let mine = try? LibraryFile.header(file), (try? LibraryFile.header(dir.appending(path: LibraryFile.name)))?.library != mine.library { throw VaultError.io("This Mac already has a different library.") }
         let kind: Slot.Kind = emergency ? .emergency : .everyday
         let (h, k, c, here) = try await Task.detached { () -> (Header, SymmetricKey, Catalog, UUID?) in let r = try Self.open(dir.appending(path: LibraryFile.name), secret, kind); return (r.0, r.1, r.2, Folder.readMarker(dir)?.location) }.value
+        // An old copy must not win over a newer one that's connected.
+        let newer = await Task.detached { c.locations.first { l in Folder.find(l, library: h.library).flatMap { try? LibraryFile.header($0.appending(path: LibraryFile.name)) }.map { $0.library == h.library && ($0.epoch, $0.generation) > (h.epoch, h.generation) } ?? false }?.name }.value
+        if let newer { throw VaultError.io("There's a newer copy of this library in “\(newer)”. Choose that folder instead.") }
         var n = h; n.epoch += 1; n.host = hostID
         header = n; key = k; catalog = c
         if let here, let i = catalog.locations.firstIndex(where: { $0.id == here }) { catalog.locations[i].path = dir.path; catalog.locations[i].bookmark = try? dir.bookmarkData() }
         if let here, catalog.backup?.place.id == here { catalog.backup?.place.path = dir.path; catalog.backup?.place.bookmark = try? dir.bookmarkData(); openedBackup = true }
         do { try save() } catch { forget(); refreshState(); throw error }
-        try? FileManager.default.removeItem(at: movedFile); removeTouchID()
+        if (try? LibraryFile.header(movedFile))?.library == h.library { try? FileManager.default.removeItem(at: movedFile) }; removeTouchID()
         if emergency { state = .needsNewPasswords } else { publish(); state = .open; writeDeviceFile(); await refreshLocations(); await syncNow(); try await finishRestore() }
     }
     /// Another Mac is the host now. This Mac's copy is set aside so it can't be used by accident, and never written again.
     private func wasTakenOver() {
-        let fm = FileManager.default; try? fm.removeItem(at: movedFile); try? fm.moveItem(at: file, to: movedFile); try? fm.removeItem(at: previous); removeTouchID(); removeDeviceFiles()
+        let fm = FileManager.default; if fm.fileExists(atPath: movedFile.path) { try? fm.moveItem(at: movedFile, to: folder.appending(path: "library.moved-\(UUID().uuidString.prefix(8))")) }; try? fm.moveItem(at: file, to: movedFile); try? fm.removeItem(at: previous); removeTouchID(); removeDeviceFiles()
         forget(); state = .moved
     }
 
@@ -320,6 +328,17 @@ import LocalAuthentication
     var soundTried: Set<UUID> = []
     private var uncleaned: Set<UUID> = []
 
+    /// Places whose library file isn't ours: opened on another Mac with the emergency words, or tampered with. Only the person can tell which.
+    @Published public private(set) var disputed: Set<UUID> = []
+    /// Keeps the other file under a new name and saves this library's own copy again.
+    public func putBack(_ id: UUID) async throws {
+        guard disputed.contains(id), let dir = found[id] else { return }; let u = dir.appending(path: LibraryFile.name)
+        guard Darwin.rename(u.path, dir.appending(path: "library.replaced-\(UUID().uuidString.prefix(8))").path) == 0 else { throw posix("The file could not be set aside") }
+        disputed.remove(id); await syncNow()
+    }
+    /// The person says another Mac has the library now.
+    public func handOver() { if state == .open, !disputed.isEmpty { wasTakenOver() } }
+
     private func scheduleSync() { if syncTask != nil { syncAgain = true; return }; syncTask = Task { await syncOnce(); syncTask = nil; if syncAgain { syncAgain = false; scheduleSync() } } }
     /// Brings every connected copy up to date and waits for it.
     public func syncNow() async { scheduleSync(); while let t = syncTask { await t.value; await Task.yield() } }
@@ -332,14 +351,18 @@ import LocalAuthentication
             guard state == .open else { return }
             switch r {
             case .saved:
-                status[id] = .connected
+                status[id] = .connected; disputed.remove(id)
                 if !isImporting, uncleaned.remove(id) != nil { await Task.detached { Folder.removeUnfinished(dir) }.value }
-            case .takenOver: return wasTakenOver()
+            case .takenOver:
+                // Anyone who can write to the folder can change the readable part, so only a file this library's key opens counts.
+                let u = dir.appending(path: LibraryFile.name), real = await Task.detached { (try? LibraryFile.decode(Data(contentsOf: u), key: key)).map { $0.0.epoch > h.epoch || ($0.0.epoch == h.epoch && $0.0.host != h.host) } ?? false }.value
+                guard state == .open else { return }; if real { return wasTakenOver() }
+                disputed.insert(id); status[id] = .problem("The library file there was replaced by one that this library can't confirm.")
             case .failed(let why): status[id] = .problem(why)
             case .newer(let theirs):
                 // This Mac was restored from an older backup: the newer copy wins if it opens with the same key.
                 if let (nh, nc) = try? LibraryFile.decode(theirs, key: key), header == h { header = nh; catalog = nc; try? save(); syncAgain = true; return }
-                status[id] = .problem("The library copy there is newer, and it was made with a different password.")
+                disputed.insert(id); status[id] = .problem("The library file there was replaced by one that this library can't confirm.")
             }
         }
     }

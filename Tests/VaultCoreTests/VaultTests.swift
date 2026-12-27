@@ -41,6 +41,34 @@ private func files(_ u: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath:
         await #expect(throws: VaultError.wrongPassword) { try await l.unlock(password: password) }
         try await l.unlock(password: "a brand new password"); #expect(l.state == .open)
     }
+    private func parts(_ d: Data) throws -> (Header, Int) { let n = d[7..<11].reduce(0) { $0 << 8 | Int($1) }; return (try JSONDecoder().decode(Header.self, from: d.subdata(in: 11..<11 + n)), 11 + n) }
+    private func forged(_ d: Data, _ f: (inout Header) -> Void) throws -> Data { var (h, end) = try parts(d); f(&h); let j = try JSONEncoder().encode(h); var o = LibraryFile.magic; withUnsafeBytes(of: UInt32(j.count).bigEndian) { o.append(contentsOf: $0) }; return o + j + d.subdata(in: end..<d.count) }
+    @Test func aNewPasswordShutsOutOldCopies() async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.fresh(), u = try r.disk("1").appending(path: "VideoVault/library.vvault"), old = try Data(contentsOf: u), (h, _) = try parts(old), k = try h.slots.first { $0.kind == .everyday }!.open(password, library: h.library)
+        _ = try LibraryFile.decode(old, key: k); try await l.changePassword(current: password, new: "a brand new password"); #expect(throws: (any Error).self) { try LibraryFile.decode(Data(contentsOf: u), key: k) }
+        #expect(!fm.fileExists(atPath: r.root.appending(path: "mac-A/library.previous").path)); l.lock(); await l.settle()
+        try await l.unlock(emergency: words.joined(separator: " ")); #expect(l.state == .needsNewPasswords); l.lock()   // the words weren't asked for, and still work
+        let w = Passwords.newEmergencyWords(); try await l.unlock(password: "a brand new password"); try await l.changeEmergency(currentPassword: "a brand new password", words: w); l.lock()
+        await #expect(throws: VaultError.wrongPassword) { try await l.unlock(emergency: words.joined(separator: " ")) }; try await l.unlock(emergency: w.joined(separator: " ")); l.lock(); try await l.unlock(password: "a brand new password"); #expect(l.state == .open)
+    }
+    @Test func aForgedFileCantTakeTheLibrary() async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.fresh(); _ = await importing(l, ["rec.ts"]); await l.syncNow(); let u = try r.disk("1").appending(path: "VideoVault/library.vvault"), good = try Data(contentsOf: u), id = l.locations[0].id
+        for f: (inout Header) -> Void in [{ $0.epoch += 5 }, { $0.host = UUID() }, { $0.generation += 50 }] {
+            let bad = try forged(good, f); try bad.write(to: u); await l.syncNow(); #expect(l.state == .open && l.videos.count == 1 && l.disputed == [id]); #expect(try Data(contentsOf: u) == bad); #expect(l.isAvailable(l.videos[0]))
+            try await l.putBack(id); #expect(l.disputed.isEmpty && l.status[id] == .connected); _ = try LibraryFile.decode(Data(contentsOf: u), key: #require(l.openParts).1)
+        }
+        // The same numbers with other contents are noticed as well.
+        var junk = good; junk[junk.count - 1] ^= 1; let now = try Data(contentsOf: r.root.appending(path: "mac-A/library.vvault")); junk = now; junk[junk.count - 1] ^= 1; try junk.write(to: u); await l.syncNow(); #expect(try Data(contentsOf: u) == now)
+        l.handOver(); #expect(l.state == .open)
+    }
+    @Test func anOldCopyDoesntWin() async throws {
+        let r = try Rig(); defer { r.done() }; let a = try await r.fresh(); let old = r.root.appending(path: "old"); try fm.copyItem(at: r.disk("1").appending(path: "VideoVault"), to: old); _ = await importing(a, ["rec.ts"]); a.lock(); await a.settle()
+        let b = try r.mac("B"); await #expect(throws: (any Error).self) { try await b.takeOver(from: old, secret: password, emergency: false) }; #expect(b.state == .none); try await b.takeOver(from: r.disk("1"), secret: password, emergency: false); #expect(b.videos.count == 1)
+    }
+    @Test func playlistsInDisguiseAreRefused() async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.fresh(), p = r.root.appending(path: "trick.mkv"); try fm.copyItem(at: fixtures.appending(path: "rec.ts"), to: r.root.appending(path: "private.ts")); try "ffconcat version 1.0\nfile private.ts\n".write(to: p, atomically: true, encoding: .utf8)
+        let q = ImportQueue(l); await q.add([p], to: l.locations[0].id); await q.finish(); #expect(l.videos.isEmpty); #expect(q.items.allSatisfy { if case .failed = $0.phase { true } else { false } })
+    }
     @Test func emergencyReplacesEverything() async throws {
         let r = try Rig(); defer { r.done() }; let l = try await r.fresh(); let got = await importing(l, ["movtext.mp4"]); #expect(got.allSatisfy { $0.phase == .done })
         let old = try Data(contentsOf: r.disk("1").appending(path: "VideoVault/library.vvault")); l.lock()
@@ -154,6 +182,8 @@ private func files(_ u: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath:
         let w = Passwords.newEmergencyWords(); try await b.finishEmergency(password: "second mac password", words: w); try #require(b.videos.count == 1, "\(b.state) \(b.status)"); #expect(try plain(b.url(b.videos[0].main, in: b.videos[0].location)!, b.videos[0].main).count > 0); b.lock()
         let c = try r.mac("C"); await #expect(throws: VaultError.wrongPassword) { try await c.takeOver(from: r.disk("1"), secret: password, emergency: false) }
         try await c.takeOver(from: r.disk("1"), secret: w.joined(separator: " "), emergency: true); #expect(c.state == .needsNewPasswords)
+        // The first Mac can't confirm that file, so it asks instead of giving up its library.
+        try await a.unlock(password: password); await a.refreshLocations(); await a.syncNow(); #expect(a.state == .open && a.videos.count == 1 && !a.disputed.isEmpty); a.handOver(); #expect(a.state == .moved)
     }
 
     /// Optional: VV_BIG is a large video, VV_PLACE an existing folder to keep the library in (a NAS, say). Uses the real password cost.

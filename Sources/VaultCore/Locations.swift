@@ -47,7 +47,7 @@ enum Folder {
                 guard there.library == header.library else { return .failed("Another library is in this folder.") }
                 if there.epoch > header.epoch || (there.epoch == header.epoch && there.host != header.host) { return .takenOver }
                 if there.epoch == header.epoch {
-                    if there.generation == header.generation { return .saved }
+                    if there.generation == header.generation, (try? Data(contentsOf: url)) == data { return .saved }
                     if there.generation > header.generation, let d = try? Data(contentsOf: url) { return .newer(d) }
                 }
             } catch VaultError.damaged { /* a damaged copy is replaced by the good one */ } catch { return .failed(error.localizedDescription) }

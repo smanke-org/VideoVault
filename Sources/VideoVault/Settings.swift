@@ -107,10 +107,20 @@ struct StorageSettings: View {
     @State private var removing: Location?
     @State private var error: String?
     @State private var restoring = false
+    @State private var handing = false
     private func attempt(_ f: @escaping () async throws -> Void) { error = nil; Task { do { try await f() } catch { self.error = error.localizedDescription } } }
     var body: some View {
         if !model.isOpen { Section { Caption("Unlock the library to see where its videos are stored.") } } else {
             let l = model.library
+            ForEach(Array(l.disputed), id: \.self) { d in
+                Section {
+                    let n = (l.locations + [l.backup?.place].compactMap { $0 }).first { $0.id == d }?.name ?? "A location"
+                    Text("“\(n)” holds a library file that isn't from this Mac.").font(.headline)
+                    Caption("Did you open this library on another Mac, with the emergency words or from an older copy? Then that Mac has it now. If you didn't, someone may have changed the file. This Mac's library is safe either way.")
+                    HStack { Button("Another Mac Has It…") { handing = true }; Button("Put This Library Back") { attempt { try await l.putBack(d) } }.buttonStyle(.borderedProminent) }
+                }
+            }
+            .confirmationDialog("Stop using the library on this Mac?", isPresented: $handing) { Button("Stop Using", role: .destructive) { l.handOver() }; Button("Cancel", role: .cancel) {} } message: { Text("This Mac sets its copy aside. Changes made here since the other Mac took over aren't carried over.") }
             Section {
                 ForEach(l.locations) { p in
                     HStack(alignment: .firstTextBaseline) {

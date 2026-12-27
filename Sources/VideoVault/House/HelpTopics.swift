@@ -38,7 +38,7 @@ extension Help {
             .heading("Emergency words"),
             .text("Eight words, shown once, for when you can't use your password. Using them replaces the library's key, so you choose a new password and get new words, and the old ones stop working."),
             .tip("If you lose both the password and the words, nobody can open the library, including the people who made VideoVault."),
-            .text("A copy of the library file made before you changed a password, such as one in a backup, still opens with the password it was made with."),
+            .text("An older copy of the library file, such as one in a disk snapshot, still opens with the password it was made with. It can't open anything saved after the change, because changing the password, changing the emergency words, or removing an iPhone gives the library a new key."),
         ]),
         HelpTopic(id: "storage", title: "Storage", symbol: "externaldrive", blocks: [
             .text("The library can use several places at once: this Mac, external drives, and network drives. Each gets a folder named VideoVault. Leave that folder as it is; someone looking at it sees only the number of files, their sizes and their dates."),

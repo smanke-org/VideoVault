@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 
 /// Serves this Mac's library to its paired devices, and to nothing else.
 @MainActor public final class RemoteHost: ObservableObject {
-    public struct Session: Identifiable { public let id = UUID(); public let device: Data, name: String; let token: String; public let since = Date(); public internal(set) var seen = Date(); public internal(set) var playing: Date? }
-    public struct NewPhone: Identifiable { public let id = UUID(); public let name: String; let device: Device }
+    public struct Session: Identifiable { public let id = UUID(); public let device: Data, name: String; let token: String; public let since = Date(); public internal(set) var seen = Date(), used = Date(); public internal(set) var playing: Date? }
+    public struct NewPhone: Identifiable { public let id = UUID(); public let name: String, check: String; let device: Device }
     private struct Ask { var ask: Waiting.Ask; var answer: UnlockResult? }
 
     @Published public private(set) var isOn = false
@@ -23,14 +23,17 @@ import UniformTypeIdentifiers
     public var isServing: Bool { !sessions.isEmpty }
     /// Runs just before an iPhone opens a locked library, so the app can keep its own window locked; false when that failed.
     public var willOpen: (Bool) -> Void = { _ in }
+    /// False while this Mac's own window is locked: a PIN must not open what the owner has locked.
+    public var pinAllowed: () -> Bool = { true }
     public var extraAddress = "", playClips = true
     public nonisolated static let defaultPort: UInt16 = 8791
 
     let library: Library, port: UInt16
     private var listener: NWListener?, me: LinkIdentity?, codeEnds = Date.distantPast, phoneAnswer: CheckedContinuation<Bool, Never>?
-    private var tv: (code: TVCode, ends: Date)?, asks: [UUID: Ask] = [:], wrongPINs: [Data: Int] = [:], streams: [UUID: (s: Streamer, used: Date, file: UUID)] = [:]
+    private var tv: (code: TVCode, ends: Date)?, asks: [UUID: Ask] = [:], streams: [UUID: (s: Streamer, used: Date, file: UUID)] = [:]
     private var watch: AnyCancellable?, version = 0, cached: (Int, Data)?, timer: Timer?, awake: NSObjectProtocol?, restart: Task<Void, Never>?
     private let trust = Trust(), q = DispatchQueue(label: "host", qos: .userInitiated, attributes: .concurrent), boot = UUID().uuidString.prefix(8)
+    private var unlocking = false
     private var links: [ObjectIdentifier: (Data, HTTPStream)] = [:]
 
     /// Who may finish a handshake. Read from connection threads.
@@ -39,6 +42,20 @@ import UniformTypeIdentifiers
         func set(_ k: Set<Data>, open o: Bool) { l.withLock { known = k; open = o } }
         func allows(_ d: Data) -> Bool { l.withLock { open || known.contains(d) } }
     }
+
+    /// Keeps strangers from piling up connections. Counted before anything is known about the caller.
+    private final class Door: @unchecked Sendable {
+        private let l = NSLock(); private var open: [ObjectIdentifier: (from: String, met: Bool)] = [:]
+        func enter(_ c: NWConnection) -> Bool {
+            var from = ""; if case .hostPort(let h, _) = c.endpoint { from = "\(h)" }
+            return l.withLock { guard open.count < 128, open.values.count(where: { !$0.met }) < 32, open.values.count(where: { !$0.met && $0.from == from }) < 12 else { return false }; open[ObjectIdentifier(c)] = (from, false); return true }
+        }
+        func met(_ c: NWConnection) { l.withLock { open[ObjectIdentifier(c)]?.met = true } }
+        func leave(_ c: NWConnection) { l.withLock { _ = open.removeValue(forKey: ObjectIdentifier(c)) } }
+    }
+    private let door = Door()
+    /// Hangs up unless it's cancelled in time.
+    private nonisolated static func hangUp(_ c: NWConnection, after s: Double) -> Task<Void, Never> { Task.detached { try? await Task.sleep(for: .seconds(s)); if !Task.isCancelled { c.cancel() } } }
 
     public init(_ l: Library, port: UInt16 = RemoteHost.defaultPort) {
         library = l; self.port = port
@@ -66,7 +83,7 @@ import UniformTypeIdentifiers
                 switch s { case .ready: self.problem = nil
                 case .failed(let e): self.problem = "Devices can't connect: \(e.localizedDescription)"; self.listener = nil; self.restart = Task { try? await Task.sleep(for: .seconds(10)); if !Task.isCancelled { self.listen() } }
                 default: break } } }
-            l.newConnectionHandler = { [weak self] c in Task { await self?.serve(c) } }
+            l.newConnectionHandler = { [weak self, door] c in guard door.enter(c) else { c.cancel(); return }; Task { await self?.serve(c); door.leave(c) } }
             l.start(queue: q)
         } catch { problem = "Devices can't connect: \(error.localizedDescription)" }
     }
@@ -87,7 +104,7 @@ import UniformTypeIdentifiers
         if let t = tv, now > t.ends { tv = nil; listener?.service = nil; refreshTrust() }
         asks = asks.filter { now.timeIntervalSince($0.value.ask.at) < 180 }
         // A device that went quiet has left; it has to be let in again.
-        for s in sessions where now.timeIntervalSince(s.seen) > 150 { end(s.id) }
+        for s in sessions where now.timeIntervalSince(s.seen) > 150 || now.timeIntervalSince(s.used) > 45 * 60 { end(s.id) }   // checking for changes doesn't count as use
         for (k, v) in streams where now.timeIntervalSince(v.used) > 600 { v.s.stop(); streams[k] = nil }
         if sessions.isEmpty != (awake == nil) { if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil } else { awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiatedAllowingIdleSystemSleep], reason: "Playing on another device") } }
     }
@@ -118,11 +135,11 @@ import UniformTypeIdentifiers
     public func answerPhone(_ yes: Bool) { newPhone = nil; let a = phoneAnswer; phoneAnswer = nil; a?.resume(returning: yes) }
 
     private func pairPhone(_ id: Data, _ b: PhonePairing) async throws -> Data {
-        guard let c = code, let me, Date() < codeEnds, newPhone == nil, library.state == .open, LinkProof.matches(b.proof, LinkProof.phone(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock)),
+        guard let c = code, let me, Date() < codeEnds, newPhone == nil, library.state == .open, b.approve.count == 65, b.unlock.count == 65, LinkProof.matches(b.proof, LinkProof.phone(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock)),
               (try? P256.Signing.PublicKey(x963Representation: b.approve)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: b.unlock)) != nil else { throw LinkError.refused("That code is no longer valid. Show a new one on the Mac.") }
         let d = Device(id: id, name: Self.tidyName(b.name, "iPhone"), kind: .phone, approve: b.approve, unlock: b.unlock)
         code = nil   // used up
-        let yes = await withCheckedContinuation { k in phoneAnswer = k; newPhone = NewPhone(name: d.name, device: d); Task { try? await Task.sleep(for: .seconds(120)); if self.newPhone?.device.id == id { self.answerPhone(false) } } }
+        let yes = await withCheckedContinuation { k in phoneAnswer = k; newPhone = NewPhone(name: d.name, check: LinkProof.check(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock), device: d); Task { try? await Task.sleep(for: .seconds(120)); if self.newPhone?.device.id == id { self.answerPhone(false) } } }
         guard yes, library.state == .open else { refreshTrust(); throw LinkError.refused("The Mac didn't accept this iPhone.") }
         try library.addDevice(d); lastPaired = d.name; refreshTrust(); return try JSONEncoder().encode(hello())
     }
@@ -130,7 +147,7 @@ import UniformTypeIdentifiers
         guard library.state == .open else { throw LinkError.refused("Unlock VideoVault on the Mac first.") }
         guard let me, let a = from.approve, b.code.secret.count >= 16, b.code.id.count == 32, let k = try? P256.Signing.PublicKey(x963Representation: a), let s = try? P256.Signing.ECDSASignature(derRepresentation: b.signature), k.isValidSignature(s, for: LinkProof.adding(host: me.id, tv: b.code)) else { throw LinkError.refused("This iPhone isn't allowed to add an Apple TV.") }
         guard device(b.code.id)?.kind != .phone else { throw LinkError.refused("That isn't an Apple TV.") }
-        try library.addDevice(Device(id: b.code.id, name: Self.tidyName(b.code.name, "Apple TV"), kind: .tv)); wrongPINs[b.code.id] = nil
+        try library.addDevice(Device(id: b.code.id, name: Self.tidyName(b.code.name, "Apple TV"), kind: .tv))
         // The TV doesn't know this Mac yet, so it can be found for two minutes. The name says nothing.
         tv = (b.code, Date().addingTimeInterval(120)); refreshTrust(); listener?.service = .init(name: UUID().uuidString, type: "_vvlink._tcp"); lastPaired = Self.tidyName(b.code.name, "Apple TV")
     }
@@ -147,32 +164,37 @@ import UniformTypeIdentifiers
         guard let me, let ask = asks[a.id], ask.answer == nil else { throw LinkError.refused("That request has ended. Ask again on the Apple TV.") }
         guard let pk = d.approve, let k = try? P256.Signing.PublicKey(x963Representation: pk), let s = try? P256.Signing.ECDSASignature(derRepresentation: a.signature), k.isValidSignature(s, for: LinkProof.approval(host: me.id, tv: ask.ask.device, request: a.id, allow: a.allow)) else { throw LinkError.refused("The Mac didn't accept that approval.") }
         guard a.allow else { asks[a.id]?.answer = UnlockResult(denied: true); return }
+        guard !unlocking else { throw LinkError.refused("Another iPhone is unlocking the library. Try again in a moment.") }
         if library.state == .locked {
+            unlocking = true; defer { unlocking = false }
             guard let w = a.wrap else { throw LinkError.refused("The library on the Mac is locked.") }
-            willOpen(true); do { try await library.unlock(device: d.id, wrap: w) } catch { willOpen(false); throw LinkError.refused("The library on the Mac couldn't be opened. Unlock it there.") }
+            willOpen(true); do { try await library.unlock(device: d.id, wrap: w) } catch { if library.state != .open { willOpen(false) }; throw LinkError.refused("The library on the Mac couldn't be opened. Unlock it there.") }
         }
         // Checked again: only the list inside the open library counts.
         guard library.state == .open, let now = device(d.id), now.kind == .phone, now.approve == pk, let t = device(ask.ask.device), t.kind == .tv, asks[a.id] != nil else { throw LinkError.refused("That device isn't paired any more.") }
-        wrongPINs[t.id] = nil; let token = open(t); asks[a.id]?.answer = UnlockResult(token: token)
+        try? library.countPIN(t.id, 0); let token = open(t); asks[a.id]?.answer = UnlockResult(token: token)
     }
     private func open(_ d: Device) -> String { let t = randomBytes(32).map { String(format: "%02x", $0) }.joined(); sessions.removeAll { $0.device == d.id }; sessions.append(Session(device: d.id, name: d.name, token: t)); tidy(); return t }
     private func pin(_ d: Device, _ p: String) throws -> UnlockResult {
-        guard library.state == .open else { throw LinkError.refused("The library on the Mac is locked. Approve on your iPhone instead.") }
+        guard library.state == .open, pinAllowed() else { throw LinkError.refused("The library on the Mac is locked. Approve on your iPhone instead.") }
         guard let real = library.pin else { throw LinkError.refused("No PIN has been set on the Mac.") }
-        guard wrongPINs[d.id, default: 0] < 5 else { throw LinkError.refused("Too many wrong PINs. Approve on your iPhone instead.") }
-        wrongPINs[d.id, default: 0] += 1
-        guard LinkProof.matches(Data(SHA256.hash(data: Data(p.utf8))), Data(SHA256.hash(data: Data(real.utf8)))) else { let n = 5 - wrongPINs[d.id]!; throw LinkError.refused(n == 0 ? "Too many wrong PINs. Approve on your iPhone instead." : "That PIN isn't right. \(n) \(n == 1 ? "try" : "tries") left.") }
-        wrongPINs[d.id] = nil; return UnlockResult(token: open(d))
+        let tried = device(d.id)?.wrongPINs ?? 5; guard tried < 5 else { throw LinkError.refused("Too many wrong PINs. Approve on your iPhone instead.") }
+        do { try library.countPIN(d.id, tried + 1) } catch { throw LinkError.refused("The Mac can't check PINs right now. Approve on your iPhone instead.") }   // saved first, so quitting doesn't give more tries
+        guard LinkProof.matches(Data(SHA256.hash(data: Data(p.utf8))), Data(SHA256.hash(data: Data(real.utf8)))) else { let n = 4 - tried; throw LinkError.refused(n == 0 ? "Too many wrong PINs. Approve on your iPhone instead." : "That PIN isn't right. \(n) \(n == 1 ? "try" : "tries") left.") }
+        try? library.countPIN(d.id, 0); return UnlockResult(token: open(d))
     }
 
     // MARK: Answering
 
     private func serve(_ c: NWConnection) async {
-        let s = HTTPStream(c); do { try await s.open(on: q) } catch { c.cancel(); return }
+        let s = HTTPStream(c); let first = Self.hangUp(c, after: 10); do { try await s.open(on: q) } catch { first.cancel(); c.cancel(); return }; first.cancel()
         guard isOn, let id = LinkIdentity.peer(of: c) else { c.cancel(); return }
         let key = ObjectIdentifier(s); links[key] = (id, s); defer { links[key] = nil; c.cancel() }
         do {
-            while let r = try await s.request() {
+            while true {
+                let known = device(id) != nil; if known { door.met(c) }
+                let quiet = Self.hangUp(c, after: known ? 180 : 10), next = try? await s.request(); quiet.cancel(); guard let r = next else { break }
+                if !known, !isPairing { break }
                 do {
                     guard let (type, d) = try await answer(id, r) else { try await s.respond(404, "text/plain", Data("Not found".utf8)); continue }
                     try await s.respond(200, type, d, headOnly: r.method == "HEAD")
@@ -212,7 +234,7 @@ import UniformTypeIdentifiers
             if a.answer != nil { asks[i] = nil }; return try json(a.answer ?? UnlockResult())
         case (.tv, "s"):
             guard p.count >= 3, library.state == .open, let i = sessions.firstIndex(where: { LinkProof.matches(Data($0.token.utf8), Data(p[1].utf8)) && $0.device == id }) else { throw LinkError.locked }
-            sessions[i].seen = Date(); return try await session(i, d, Array(p.dropFirst(2)), r)
+            sessions[i].seen = Date(); if p[2] != "library", p[2] != "ping" { sessions[i].used = Date() }; return try await session(i, d, Array(p.dropFirst(2)), r)
         default: return nil
         }
     }

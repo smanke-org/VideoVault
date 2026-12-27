@@ -37,8 +37,11 @@ static void color_from_picture(const char *src, int stream, AVCodecParameters *c
   av_dict_free(&o); av_packet_free(&p); av_frame_free(&f); avcodec_free_context(&dc); avformat_close_input(&ic);
 }
 
+/* Real containers only. A playlist renamed to .mkv would otherwise pull in other files. */
+#define FORMATS "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf,asf_o,mpegts,mpeg,mpegvideo,m4v,flv,live_flv,ogg,mxf,rm,dv,wtv,nut,yuv4mpegpipe"
 static int open_source(const char *src, AVFormatContext **ic) {
   int r; AVDictionary *o = 0; av_dict_set(&o, "fflags", "+genpts", 0); av_dict_set(&o, "protocol_whitelist", "file", 0);   /* a playlist file must not fetch anything */
+  av_dict_set(&o, "format_whitelist", FORMATS, 0);
   r = avformat_open_input(ic, src, 0, &o); av_dict_free(&o); if (r < 0) return r;
   if ((r = avformat_find_stream_info(*ic, 0)) < 0) return r;
   for (unsigned i = 0; i < (*ic)->nb_streams; i++) color_from_picture(src, i, (*ic)->streams[i]->codecpar);

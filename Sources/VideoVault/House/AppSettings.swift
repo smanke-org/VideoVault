@@ -11,7 +11,7 @@ final class AppSettings {
 
     /// Test copies (APP_STORE) keep their own preferences, so a test never changes the real ones.
     nonisolated(unsafe) static let store: UserDefaults = {
-        if !(ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_DIR"] ?? "").isEmpty, let suite = UserDefaults(suiteName: "com.smanke.VideoVault.test") { return suite }
+        if !(TestEnv["VIDEOVAULT_TEST_DIR"] ?? "").isEmpty, let suite = UserDefaults(suiteName: "com.smanke.VideoVault.test") { return suite }
         return .standard
     }()
 

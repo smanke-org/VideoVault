@@ -50,35 +50,42 @@ public enum Passwords {
     }
 }
 
-/// One locked copy of the library key.
+/// One locked copy of the library key. The password works out a private key; `lock` is its public half.
+/// So the library can change its key at any time and lock the new one for the password and the emergency words without asking for them.
 struct Slot: Codable, Equatable {
     enum Kind: String, Codable { case everyday, emergency }
-    var kind: Kind, salt: Data, memoryKiB: UInt32, passes: UInt32, sealed: Data
+    var kind: Kind, salt: Data, memoryKiB: UInt32, passes: UInt32, lock: Data, ephemeral: Data, sealed: Data
 
     static let memoryKiB: UInt32 = 256 * 1024, passes: UInt32 = 4
 
     static func secret(_ password: String, kind: Kind) -> Data {
         Data((kind == .emergency ? Passwords.normalizeWords(password) : password.precomposedStringWithCanonicalMapping).utf8)
     }
-    private static func derive(_ password: String, kind: Kind, salt: Data, memory: UInt32, passes: UInt32) throws -> SymmetricKey {
+    private static func derive(_ password: String, kind: Kind, salt: Data, memory: UInt32, passes: UInt32) throws -> Curve25519.KeyAgreement.PrivateKey {
         // Limits come from an unauthenticated header, so refuse absurd ones.
         guard (65_536...4_194_304).contains(memory), (1...64).contains(passes), salt.count >= 16 else { throw VaultError.damaged("The library file") }
         let pw = secret(password, kind: kind); var out = Data(count: 32)
         let ok = out.withUnsafeMutableBytes { o in pw.withUnsafeBytes { p in salt.withUnsafeBytes { s in
             cm_argon2id(p.bindMemory(to: UInt8.self).baseAddress, pw.count, s.bindMemory(to: UInt8.self).baseAddress, salt.count, memory, passes, o.bindMemory(to: UInt8.self).baseAddress, 32) } } }
         guard ok == 1 else { throw VaultError.io("The password could not be checked. The Mac may be low on memory.") }
-        return SymmetricKey(data: out)
+        return try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: out)
     }
+    private static func wrap(_ s: SharedSecret, _ library: UUID) -> SymmetricKey { s.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(library.uuidString.utf8), sharedInfo: Data("VideoVault slot".utf8), outputByteCount: 32) }
     private static func aad(_ library: UUID, _ kind: Kind) -> Data { Data("slot:\(library.uuidString):\(kind.rawValue)".utf8) }
 
     static func make(_ password: String, kind: Kind, key: SymmetricKey, library: UUID, memory: UInt32 = memoryKiB, passes: UInt32 = passes) throws -> Slot {
         let salt = randomBytes(32), k = try derive(password, kind: kind, salt: salt, memory: memory, passes: passes)
-        let sealed = try AES.GCM.seal(key.data, using: k, authenticating: aad(library, kind)).combined!
-        return Slot(kind: kind, salt: salt, memoryKiB: memory, passes: passes, sealed: sealed)
+        return try Slot(kind: kind, salt: salt, memoryKiB: memory, passes: passes, lock: k.publicKey.rawRepresentation, ephemeral: Data(), sealed: Data()).holding(key, library: library)
+    }
+    /// The same password, a different library key.
+    func holding(_ key: SymmetricKey, library: UUID) throws -> Slot {
+        let e = Curve25519.KeyAgreement.PrivateKey(), s = try e.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: lock)); var n = self
+        n.ephemeral = e.publicKey.rawRepresentation; n.sealed = try AES.GCM.seal(key.data, using: Self.wrap(s, library), authenticating: Self.aad(library, kind)).combined!; return n
     }
     func open(_ password: String, library: UUID) throws -> SymmetricKey {
         let k = try Self.derive(password, kind: kind, salt: salt, memory: memoryKiB, passes: passes)
-        guard let box = try? AES.GCM.SealedBox(combined: sealed), let d = try? AES.GCM.open(box, using: k, authenticating: Self.aad(library, kind)) else { throw VaultError.wrongPassword }
+        guard let e = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: ephemeral), let s = try? k.sharedSecretFromKeyAgreement(with: e),
+              let box = try? AES.GCM.SealedBox(combined: sealed), let d = try? AES.GCM.open(box, using: Self.wrap(s, library), authenticating: Self.aad(library, kind)) else { throw VaultError.wrongPassword }
         return SymmetricKey(data: d)
     }
 }

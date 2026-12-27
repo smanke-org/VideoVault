@@ -16,6 +16,8 @@ public protocol PhoneKeys: Sendable {
 }
 
 public enum PhoneLink {
+    /// The number the Mac shows while it waits for a yes.
+    public static func check(_ c: HostCode, me: LinkIdentity, keys: PhoneKeys) -> String { LinkProof.check(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock) }
     public static func pair(_ c: HostCode, me: LinkIdentity, name: String, keys: PhoneKeys) async throws -> Paired {
         let l = HostLink(me: me, host: c.id, port: c.port, hosts: c.hosts)
         let h: Hello = try await l.call("/pair/phone", PhonePairing(name: name, approve: keys.approve, unlock: keys.unlock, proof: LinkProof.phone(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock)))

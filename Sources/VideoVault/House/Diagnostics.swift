@@ -8,7 +8,7 @@ import Foundation
 /// A capped file costs nothing and answers it from the build people actually run.
 enum Diagnostics {
     /// Development affordances (the debug menu items) still need the env var.
-    static let isEnabled = ProcessInfo.processInfo.environment["VIDEOVAULT_DEBUG"] == "1"
+    static let isEnabled = TestEnv["VIDEOVAULT_DEBUG"] == "1"
 
     private static let maximumBytes = 256 * 1024
 

@@ -31,6 +31,8 @@ A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iP
 
 - The same Mac app runs as host or player. The choice is made on first launch, and nothing in the design depends on a particular Mac.
 - To move the host, open the library on the new Mac with the everyday password and make it the host. Videos on a NAS or external drive stay where they are. Videos on the old Mac's internal drive are copied over, still encrypted.
+- A Mac gives up its library only for a file its own key can open. If a drive or NAS holds a library file it can't confirm, it keeps the library, leaves that file alone, and asks in Settings › Storage.
+- An older copy isn't accepted while a newer one is connected.
 - Paired devices carry over and only need the new address. Touch ID is set up again on the new Mac.
 - Only one Mac can be host at a time. The old one becomes a player, so the catalog cannot split in two.
 
@@ -54,7 +56,9 @@ One random library key protects everything. It is never stored unprotected. Sepa
 3. Touch ID on the host Mac
 4. Each paired device, released by Face ID, Touch ID, or Optic ID
 
-Changing a password or removing a device replaces one locked copy, and videos are never re-encrypted. The emergency words replace the library key itself. A library file copied before a change still opens with the password it was made with. Players receive decrypted video over the encrypted connection and never hold a library or video key. An approved device can unlock the host remotely, so a locked host does not block streaming.
+Changing the password, changing the emergency words, or removing an iPhone gives the library a new key, so an older copy of the library file can't read anything saved afterward. Videos have keys of their own and are never re-encrypted. Each password unlocks a private key and the library key is sealed to its public half, which is why the key can change without asking for the other password. An older copy still opens with the password it was made with, and shows what the library held then.
+
+Files used while the library is locked (paired devices, the host's own key, Touch ID) are sealed with a secret in the login keychain that belongs to this app, so another program on the Mac can't use them. Players receive decrypted video over the encrypted connection and never hold a library or video key. An approved device can unlock the host remotely, so a locked host does not block streaming.
 
 ### Emergency password
 
@@ -194,3 +198,10 @@ The security design gets a separate review after phase 1, before real videos go 
 ## 12. Still to confirm
 
 Approximate library size, to size the drives and backup. This does not hold up building.
+
+## Security review, December 2026
+
+Two independent reviews, one of the network side and one of storage. Neither found a way for a stranger on the network to get in, or to read videos or metadata from a drive, NAS or backup without a password. Everything they found is fixed except:
+
+- **Reading video files happens in the same process that holds the keys.** A malicious video that exploited a fault in the media library could reach them. The remedy is a sandboxed helper that does the reading and never sees a key. Until then, only import videos from sources you trust.
+- A photographed Apple TV pairing code lets someone else's Mac claim that Apple TV. It gives them nothing from this library.
