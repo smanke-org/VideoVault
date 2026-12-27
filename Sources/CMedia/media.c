@@ -24,10 +24,25 @@ static const char *fmt_name(int c) { return c == CM_MP4 ? "mp4" : c == CM_MOV ? 
 static void copy_tag(char *d, size_t n, AVDictionary *m, const char *k) { AVDictionaryEntry *e = av_dict_get(m, k, 0, 0); av_strlcpy(d, e ? e->value : "", n); }
 static int fits(int container, enum AVCodecID id) { return avformat_query_codec(av_guess_format(fmt_name(container), 0, 0), id, FF_COMPLIANCE_EXPERIMENTAL) == 1; }
 
+/* Some films name their HDR colors only in the picture data, not in the file's header. Decode one picture to find out; the copy then says so in its own header. */
+static void color_from_picture(const char *src, int stream, AVCodecParameters *c) {
+  const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(c->format); if (c->codec_type != AVMEDIA_TYPE_VIDEO || c->color_trc != AVCOL_TRC_UNSPECIFIED || !d || d->comp[0].depth < 10) return;
+  const AVCodec *k = avcodec_find_decoder(c->codec_id); AVFormatContext *ic = 0; AVCodecContext *dc = 0; AVPacket *p = av_packet_alloc(); AVFrame *f = av_frame_alloc(); AVDictionary *o = 0; av_dict_set(&o, "protocol_whitelist", "file", 0);
+  if (k && p && f && avformat_open_input(&ic, src, 0, &o) >= 0 && stream < (int)ic->nb_streams && (dc = avcodec_alloc_context3(k)) && avcodec_parameters_to_context(dc, c) >= 0 && avcodec_open2(dc, k, 0) >= 0)
+    for (int n = 0, got = 0; n < 120 && !got && av_read_frame(ic, p) >= 0; av_packet_unref(p)) {
+      if (p->stream_index != stream) continue;
+      n++; avcodec_send_packet(dc, p);
+      if (avcodec_receive_frame(dc, f) >= 0) { got = 1; c->color_trc = f->color_trc; if (f->color_primaries != AVCOL_PRI_UNSPECIFIED) c->color_primaries = f->color_primaries; if (f->colorspace != AVCOL_SPC_UNSPECIFIED) c->color_space = f->colorspace; }
+    }
+  av_dict_free(&o); av_packet_free(&p); av_frame_free(&f); avcodec_free_context(&dc); avformat_close_input(&ic);
+}
+
 static int open_source(const char *src, AVFormatContext **ic) {
   int r; AVDictionary *o = 0; av_dict_set(&o, "fflags", "+genpts", 0); av_dict_set(&o, "protocol_whitelist", "file", 0);   /* a playlist file must not fetch anything */
   r = avformat_open_input(ic, src, 0, &o); av_dict_free(&o); if (r < 0) return r;
-  return avformat_find_stream_info(*ic, 0);
+  if ((r = avformat_find_stream_info(*ic, 0)) < 0) return r;
+  for (unsigned i = 0; i < (*ic)->nb_streams; i++) color_from_picture(src, i, (*ic)->streams[i]->codecpar);
+  return r;
 }
 
 int cm_probe(const char *src, cm_info *info) {

@@ -6,7 +6,9 @@ xcrun simctl boot "$TV" 2>/dev/null; xcrun simctl boot "$PH" 2>/dev/null; xcrun 
 xcrun simctl install "$TV" .build/dd-VideoVaultTV/Build/Products/Debug-appletvsimulator/VideoVault.app; xcrun simctl install "$PH" .build/dd-VideoVaultPhone/Build/Products/Debug-iphonesimulator/VideoVault.app
 xcrun simctl spawn "$PH" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1; xcrun simctl spawn "$PH" notifyutil -p com.apple.BiometricKit.enrollmentChanged
 face() { xcrun simctl spawn "$PH" notifyutil -p com.apple.BiometricKit_Sim.pearl.match; }
-VV_FIXTURES=x VIDEOVAULT_TEST_DIR="$T/mac" VIDEOVAULT_TEST_PORT=8799 VIDEOVAULT_SHOTS="$O" VV_SERVE="$1" VV_PLACE="$T/disk" VV_LOCK=1 "$(swift build --show-bin-path)/VideoVault" > $O/mac.log 2>&1 & MAC=$!
+# A steady signature, so a firewall's answer for the test copy survives a rebuild
+B="$(swift build --show-bin-path)/VideoVault"; codesign -f -s "$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)" -i com.smanke.VideoVault.test "$B" 2>/dev/null
+VV_FIXTURES=x VIDEOVAULT_TEST_DIR="$T/mac" VIDEOVAULT_TEST_PORT=8799 VIDEOVAULT_SHOTS="$O" VV_SERVE="$1" VV_PLACE="$T/disk" VV_LOCK=1 "$B" > $O/mac.log 2>&1 & MAC=$!
 wait_for() { for _ in $(seq 1 ${3:-60}); do grep -q "$1" $2 2>/dev/null && return 0; sleep 0.5; done; echo "NO $1"; return 1; }
 trap 'kill $MAC $P1 $P2 2>/dev/null; rm -rf "$T"' EXIT
 wait_for "SERVE CODE" $O/mac.log 40 || exit 1; C=$(sed -n 's/^SERVE CODE //p' $O/mac.log)
@@ -14,7 +16,7 @@ SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_SCAN="$C" SIMCTL_CHILD_VV_AUTO=1 xcrun s
 wait_for "VV PAIRED" $O/phone.log; kill $P1
 if [ -n "$DEVICE" ]; then   # a real Apple TV, found over the network; the simulated iPhone still approves
   xcrun devicectl device install app --device "$DEVICE" .build/dd-VideoVaultTV/Build/Products/Debug-appletvos/VideoVault.app >/dev/null || exit 1
-  xcrun devicectl device process launch --console --terminate-existing --environment-variables "{\"VV_RESET\":\"1\",\"VV_PLAY\":\"${PLAY:-1}\"}" --device "$DEVICE" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
+  xcrun devicectl device process launch --console --terminate-existing --environment-variables "{\"VV_RESET\":\"1\",\"VV_PLAY\":\"${PLAY:-1}\",\"VV_QUALITY\":\"${QUALITY:-auto}\"}" --device "$DEVICE" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
 else
 SIMCTL_CHILD_VV_HOST=8799 SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_PLAY="${PLAY:-1}" xcrun simctl launch --console --terminate-running-process "$TV" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
 fi

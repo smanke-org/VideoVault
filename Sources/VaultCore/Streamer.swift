@@ -37,7 +37,7 @@ final class Streamer: @unchecked Sendable {
         let steps = [(2160, Int64(25_000_000)), (1080, 8_000_000), (720, 4_000_000), (480, 1_500_000)]
         for sdr in hdr ? [false, true] : [true] {
             let top = steps.last { $0.0 >= tall }?.1 ?? 25_000_000
-            var list = steps.filter { $0.0 < tall * 9 / 10 }; if !direct || sdr != !hdr || list.isEmpty { list.insert((min(tall, 2160), top), at: 0) }
+            var list = steps.filter { $0.0 < tall * 9 / 10 }; if !direct || sdr != !hdr || list.isEmpty || out[0].bitrate > top * 3 / 2 { list.insert((min(tall, 2160), top), at: 0) }
             for (h, b) in list where !(h > 2160) { let s = size(h); if out.contains(where: { !$0.copy && $0.sdr == sdr && $0.height == s.1 }) { continue }; let r = t.fps > 40 ? b * 3 / 2 : b; out.append(Tier(width: s.0, height: s.1, bitrate: r, peak: r * 3 / 2, sdr: sdr, codec: hevc(s.0, s.1, ten: hdr), copy: false)) }
         }
         tiers = out

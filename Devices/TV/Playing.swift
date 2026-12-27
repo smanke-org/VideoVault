@@ -18,6 +18,7 @@ import SwiftUI
         video = v; self.model = model; start = at; rating = v.rating; player.allowsExternalPlayback = false
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
         watches.append(player.observe(\.timeControlStatus) { [weak self] p, _ in let s = p.timeControlStatus; Task { @MainActor in if s == .paused { self?.report() } } })
+        if let q = Debug.env("VV_QUALITY").flatMap(Quality.init(rawValue:)) { quality = q }
         if let i = v.subtitles.firstIndex(where: \.forced) { choose(subtitle: i) }
     }
     /// The TV has to be in the right mode before an HDR stream loads, or the player settles for standard range.
@@ -27,7 +28,7 @@ import SwiftUI
             let x: [CFString: Any] = [kCMFormatDescriptionExtension_ColorPrimaries: hdr ? kCMFormatDescriptionColorPrimaries_ITU_R_2020 : kCMFormatDescriptionColorPrimaries_ITU_R_709_2, kCMFormatDescriptionExtension_TransferFunction: hdr ? kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ : kCMFormatDescriptionTransferFunction_ITU_R_709_2, kCMFormatDescriptionExtension_YCbCrMatrix: hdr ? kCMFormatDescriptionYCbCrMatrix_ITU_R_2020 : kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2]
             var f: CMVideoFormatDescription?; CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_HEVC, width: Int32(max(video.height, 480) * 16 / 9), height: Int32(max(video.height, 480)), extensions: x as CFDictionary, formatDescriptionOut: &f)
             if let f { m.preferredDisplayCriteria = AVDisplayCriteria(refreshRate: Float(video.fps), formatDescription: f); try? await Task.sleep(for: .milliseconds(200)); let t = Date(); while m.isDisplayModeSwitchInProgress, -t.timeIntervalSinceNow < 6 { try? await Task.sleep(for: .milliseconds(50)) } }
-            Debug.log("DISPLAY hdr \(hdr) matching on")
+            Debug.log("DISPLAY hdr \(hdr) matching on, screen \(window?.screen.nativeBounds.size ?? .zero)")
         } else { Debug.log("DISPLAY matching off or no rate, eligible \(AVPlayer.eligibleForHDRPlayback)") }
         load(at: start)
     }
