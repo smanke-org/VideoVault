@@ -16,6 +16,11 @@ import LocalAuthentication
     @Published public private(set) var lastBatch: UUID?
     @Published public private(set) var hasTouchID = false
     /// Set when saving on this Mac fails; the app shows it until a save succeeds.
+    @Published public private(set) var backup: Backup?
+    @Published public internal(set) var backupProgress: (done: Int, of: Int)?
+    var openedBackup = false, backupGate: Gate?, artGates: [Gate] = [], isMoving = false
+    var libraryID: UUID? { header?.library }
+    func forgetFound(_ id: UUID) { found[id] = nil; status[id] = nil; free[id] = nil }
     @Published public private(set) var saveProblem: String?
 
     let folder: URL, hostID: UUID
@@ -60,10 +65,10 @@ import LocalAuthentication
         try? FileManager.default.removeItem(at: movedFile); removeTouchID(); state = .open; publish(); for l in catalog.locations { status[l.id] = .connected }; await refreshLocations(); await syncNow()
     }
 
-    private nonisolated static func prepare(_ parent: URL, library: UUID) async throws -> (Location, URL) {
+    nonisolated static func prepare(_ parent: URL, library: UUID, named: String = Folder.name) async throws -> (Location, URL) {
         try await Task.detached {
-            let dir = parent.appending(path: Folder.name), fm = FileManager.default
-            guard !fm.fileExists(atPath: dir.path) else { throw VaultError.io(Folder.readMarker(dir) == nil ? "That folder already contains something named VideoVault. Choose another folder." : "That folder already holds a VideoVault library.") }
+            let dir = parent.appending(path: named), fm = FileManager.default
+            guard !fm.fileExists(atPath: dir.path) else { throw VaultError.io(Folder.readMarker(dir) == nil ? "That folder already contains something named \(named). Choose another folder." : "That folder already holds a VideoVault library.") }
             let l = Location(id: UUID(), name: (try? parent.resourceValues(forKeys: [.localizedNameKey]).localizedName) ?? parent.lastPathComponent, path: dir.path, bookmark: nil)
             do {
                 try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -119,6 +124,7 @@ import LocalAuthentication
     /// Forgets the key and everything it opened.
     public func lock() {
         guard state == .open || state == .needsNewPasswords else { return }
+        stopBackup(); stopArtwork()
         // Copies still being updated are finished first. They're already encrypted, so this needs no key.
         if state == .open, let running = syncTask, let h = header, let d = try? Data(contentsOf: file) {
             let dirs = found; lastSync = Task { await running.value; await Task.detached { for (id, dir) in dirs where Folder.matches(dir, library: h.library, location: id) { _ = Folder.sync(dir, header: h, data: d) } }.value }
@@ -128,7 +134,7 @@ import LocalAuthentication
     private var lastSync: Task<Void, Never>?
     /// Waits for saving that was still going on when the library locked. Call before quitting.
     public func settle() async { await lastSync?.value; lastSync = nil }
-    private func forget() { key = nil; header = nil; catalog = Catalog(); videos = []; locations = []; lastBatch = nil; found = [:]; status = [:]; free = [:]; state = .locked }
+    private func forget() { key = nil; header = nil; catalog = Catalog(); videos = []; locations = []; lastBatch = nil; backup = nil; backupProgress = nil; found = [:]; status = [:]; free = [:]; state = .locked }
 
     /// Confirms who is there without reopening anything, for a window locked while an import runs.
     public func check(password: String) async throws {
@@ -171,14 +177,14 @@ import LocalAuthentication
         let old = (header, key); header = h; key = k
         do { try save() } catch { (header, key) = old; throw error }
         try? FileManager.default.removeItem(at: previous); removeTouchID(); publish(); state = .open
-        await refreshLocations(); await syncNow()
+        await refreshLocations(); await syncNow(); try await finishRestore()
     }
 
     // MARK: Moving to another Mac
 
     /// What a storage folder says before any password is typed.
     public nonisolated static func holdsLibrary(_ picked: URL) -> URL? {
-        [picked, picked.appending(path: Folder.name)].first { FileManager.default.fileExists(atPath: $0.appending(path: LibraryFile.name).path) }
+        [picked, picked.appending(path: Folder.name), picked.appending(path: Folder.backupName)].first { FileManager.default.fileExists(atPath: $0.appending(path: LibraryFile.name).path) }
     }
     /// Opens the library from one of its storage folders and makes this Mac the host.
     public func takeOver(from picked: URL, secret: String, emergency: Bool) async throws {
@@ -191,9 +197,10 @@ import LocalAuthentication
         var n = h; n.epoch += 1; n.host = hostID
         header = n; key = k; catalog = c
         if let here, let i = catalog.locations.firstIndex(where: { $0.id == here }) { catalog.locations[i].path = dir.path; catalog.locations[i].bookmark = try? dir.bookmarkData() }
+        if let here, catalog.backup?.place.id == here { catalog.backup?.place.path = dir.path; catalog.backup?.place.bookmark = try? dir.bookmarkData(); openedBackup = true }
         do { try save() } catch { forget(); refreshState(); throw error }
         try? FileManager.default.removeItem(at: movedFile); removeTouchID()
-        if emergency { state = .needsNewPasswords } else { publish(); state = .open; await refreshLocations(); await syncNow() }
+        if emergency { state = .needsNewPasswords } else { publish(); state = .open; await refreshLocations(); await syncNow(); try await finishRestore() }
     }
     /// Another Mac is the host now. This Mac's copy is set aside so it can't be used by accident, and never written again.
     private func wasTakenOver() {
@@ -203,7 +210,7 @@ import LocalAuthentication
 
     // MARK: Changes
 
-    private func publish() { videos = catalog.videos; locations = catalog.locations; lastBatch = catalog.lastBatch }
+    private func publish() { videos = catalog.videos; locations = catalog.locations; lastBatch = catalog.lastBatch; backup = catalog.backup }
 
     /// Saves on this Mac first, keeping the last save, then updates the copies in each location.
     private func save() throws {
@@ -215,12 +222,13 @@ import LocalAuthentication
         } catch { saveProblem = error.localizedDescription; throw error }
         saveProblem = nil; header = h; if state == .open { publish() }
     }
-    private func change(_ f: (inout Catalog) throws -> Void) throws {
+    func change(_ f: (inout Catalog) throws -> Void) throws {
         guard state == .open else { throw state == .moved ? VaultError.movedToAnotherMac : VaultError.locked }
         let old = catalog; try f(&catalog)
         do { try save() } catch { catalog = old; throw error }
         scheduleSync()
     }
+    func edit(_ id: UUID, _ f: (inout Video) -> Void) throws { try change { c in if let i = c.videos.firstIndex(where: { $0.id == id }) { f(&c.videos[i]) } } }
     func add(_ v: Video) throws { try change { $0.videos.append(v); $0.lastBatch = v.batch } }
     public func rename(_ id: UUID, to title: String) throws {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines); guard !t.isEmpty else { return }
@@ -277,7 +285,7 @@ import LocalAuthentication
     /// Looks for every location again. Called on a timer and whenever a drive or share comes or goes.
     public func refreshLocations() async {
         guard state == .open, let header else { return }
-        for l in catalog.locations {
+        for l in catalog.locations + [catalog.backup?.place].compactMap({ $0 }) {
             let before = status[l.id], (u, f) = await Task.detached { () -> (URL?, Int64?) in let u = Folder.find(l, library: header.library); return (u, u.flatMap(Folder.freeSpace)) }.value
             guard state == .open else { return }
             found[l.id] = u; free[l.id] = f

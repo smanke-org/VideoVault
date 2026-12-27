@@ -8,6 +8,7 @@ enum Snapshot {
     static func runIfRequested() {
         let e = ProcessInfo.processInfo.environment; guard AppModel.isTest, let out = e["VIDEOVAULT_SHOTS"], let fx = e["VV_FIXTURES"] else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
+        if let big = e["VV_BIG"] { Task { do { try await smooth(URL(fileURLWithPath: big), URL(fileURLWithPath: e["VV_PLACE"] ?? out)) } catch { print("SMOOTH FAILED \(error)") }; QuitConfirmation.quitNow() }; return }
         Task { do { try await run(URL(fileURLWithPath: out), URL(fileURLWithPath: fx)) } catch { print("SNAPSHOT FAILED \(error)") }; QuitConfirmation.quitNow() }
     }
     static func shot(_ w: NSWindow?, _ name: String, _ out: URL) async {
@@ -20,8 +21,22 @@ enum Snapshot {
         w.appearance = nil
         if name.hasPrefix("08") { w.orderFrontRegardless(); let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-o", "-l\(w.windowNumber)", out.appending(path: "window.png").path]; try? p.run(); p.waitUntilExit() }
     }
+    /// The real pixels of this app's own window, video included.
+    static func window(_ w: NSWindow?, _ name: String, _ out: URL) async {
+        guard let w else { return }; print(name, w.frame.size); w.orderFrontRegardless(); try? await Task.sleep(for: .milliseconds(900))
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-o", "-l\(w.windowNumber)", out.appending(path: "\(name).png").path]; try? p.run(); p.waitUntilExit()
+    }
     static func host(_ v: some View, _ name: String, _ out: URL, _ size: NSSize = NSSize(width: 640, height: 520)) async {
         let w = NSWindow(contentViewController: NSHostingController(rootView: v.environmentObject(AppModel.shared))); w.setContentSize(size); w.isReleasedWhenClosed = false; w.orderBack(nil); await shot(w, name, out); w.close()
+    }
+    /// Plays a large file in the window and reports how it went. VV_BIG is the file, VV_PLACE the folder for the library.
+    static func smooth(_ file: URL, _ place: URL) async throws {
+        let m = AppModel.shared, l = m.library, dir = place.appending(path: "vvtest-\(UUID().uuidString)"); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false); defer { try? FileManager.default.removeItem(at: dir) }
+        try await l.create(password: "test library password", emergency: Passwords.newEmergencyWords(), firstLocation: dir); m.importFiles([file]); try await Task.sleep(for: .seconds(1)); await m.queue.finish(); guard let v = l.videos.first else { return print("import failed") }
+        func start() async -> String { let t = Date(); while m.player?.isWaiting != false, -t.timeIntervalSinceNow < 20 { try? await Task.sleep(for: .milliseconds(10)) }; return String(format: "%.2f", -t.timeIntervalSinceNow) }
+        MainWindow.shared.window?.orderFrontRegardless(); m.open(v.id, at: 0); print("SMOOTH start", await start()); m.player?.isMuted = true; try await Task.sleep(for: .seconds(12)); print("SMOOTH played", m.player?.time ?? 0, "stalls", m.player?.stalls ?? -1, "frames shown, dropped", await m.player?.shownAndDropped() ?? (0, 0))
+        for t in [v.duration * 0.7, 20.3, v.duration * 0.4] { m.player?.seek(to: t); print("SMOOTH jump", await start()) }; try await Task.sleep(for: .seconds(2)); print("SMOOTH after", m.player?.time ?? 0, m.player?.problem ?? "ok", "stalls", m.player?.stalls ?? -1)
+        let t = Date(); m.closePlayer(); try await l.makeArtwork(v.id); print("SMOOTH thumbnail and clip", String(format: "%.1f", -t.timeIntervalSinceNow)); m.lock(); await l.settle()
     }
     static func run(_ out: URL, _ fx: URL) async throws {
         let m = AppModel.shared, l = m.library, words = ["river", "copper", "lantern", "maple", "orbit", "velvet", "harbor", "pencil"], pw = "test library password", main = MainWindow.shared.window
@@ -35,6 +50,13 @@ enum Snapshot {
         m.importFiles([fx.appending(path: "old.avi")]); try await Task.sleep(for: .seconds(1)); m.queue.clearFinished()
         for (v, t) in zip(l.videos, ["Harbor at Dawn", "Family Trip", "Garden Tour", "Workshop", "Concert", "Beach Day"]) { try l.rename(v.id, to: t) }
         try await l.move([l.videos[0].id], to: l.locations.first { $0.id != l.videos[0].location }!.id); await shot(main, "08-library", out)
+        for v in l.videos.prefix(8) { try? await l.makeArtwork(v.id) }; try l.rate([l.videos[0].id], 4); try l.rate([l.videos[1].id], 5); try l.setTags(l.videos[0].id, ["Travel", "Boats"]); try await l.setBackup(dir("Backup Drive")); try await l.backUp()
+        m.selection = [l.videos[4].id]; m.showInfo = true; await window(main, "16-grid", out); AppSettings.shared.showGrid = false; await window(main, "17-list", out); AppSettings.shared.showGrid = true; m.showInfo = false
+        if let v = l.videos.first(where: { $0.tracks.count { $0.kind == .audio } == 3 }) {
+            m.open(v.id, at: 0.6); try await Task.sleep(for: .milliseconds(900)); m.player?.isMuted = true; m.player?.selectSubtitle(0); try await Task.sleep(for: .milliseconds(500)); m.player?.pause(); await window(main, "18-player", out); print("player at \(m.player?.time ?? -1) \(m.player?.problem ?? "ok")")
+            m.player?.play(); try await Task.sleep(for: .seconds(1)); m.closePlayer()
+            if let f = l.videos.first(where: { $0.id == v.id }), let c = f.clip, let d = await l.bytes(c, of: f) { let p = ClipPlayer(d), w = NSWindow(contentViewController: NSHostingController(rootView: LayerView(layer: p.layer))); w.setContentSize(NSSize(width: 320, height: 180)); w.isReleasedWhenClosed = false; await window(w, "19-clip", out); p.stop(); w.close() }; print("history: \(l.videos.first { $0.id == v.id }!.position ?? -1)")
+        }
         for t in ["General", "Security", "Storage"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
         await host(ChangeSheet(words: false) {}, "10-change-password", out, NSSize(width: 440, height: 320))
         HelpWindow.shared.show(topic: "passwords"); await shot(HelpWindow.shared.window, "11-help", out); AppInfo.showAbout(); await shot(NSApp.windows.first { $0.title.contains("About") }, "12-about", out)

@@ -15,6 +15,24 @@ extension Help {
             .text("If a track can't be stored, the import says so. Keep the original if you need that track."),
             .text("Copy-protected videos, such as store purchases and rentals, can't be imported."),
         ]),
+        HelpTopic(id: "playing", title: "Playing Videos", symbol: "play.circle", blocks: [
+            .text("Double-click a video to play it. It starts where you left off, or from the beginning once you've seen 95 percent of it. Everything is decoded inside VideoVault and in memory only."),
+            .keys([("Space", "Play or pause"), ("← →", "Back or forward 10 seconds"), ("↑ ↓", "Volume"), ("F", "Full screen"), ("M", "Mute"), ("⌘1 to ⌘5", "Rate"), ("Esc", "Back to the library")]),
+            .text("The buttons at the bottom right choose the sound track, subtitles, chapter and speed. The More button can use the current picture as the thumbnail, or start the clip there."),
+            .text("Subtitles are drawn in one clear style. Bold, italics and position are kept; special fonts and colors aren't."),
+        ]),
+        HelpTopic(id: "organizing", title: "Playlists, Ratings and Tags", symbol: "star", blocks: [
+            .text("The playlists in the sidebar fill themselves. Each star playlist holds exactly that rating. Last Import is the most recent import you started."),
+            .text("Click the stars under a video to rate it, and the same star again to clear it. Right-click to add tags, mark it watched, or change its thumbnail. ⌘I shows its details and play history."),
+            .text("A video counts as watched after 30 seconds of playing."),
+            .text("VideoVault picks each thumbnail and a silent 10-second clip by itself, on this Mac. Point at a video to see the clip."),
+        ]),
+        HelpTopic(id: "backup", title: "Backup", symbol: "externaldrive.badge.timemachine", blocks: [
+            .text("Choose a folder on another drive in Settings › Storage. VideoVault copies new videos there once a day and after imports, still encrypted, and checks each copy. Only what's new is copied."),
+            .text("Videos you delete are removed from the backup the next time it runs."),
+            .heading("If a drive is lost"),
+            .text("On the same Mac, choose Use as Storage next to the backup. On another Mac, choose Open an Existing Library and pick the backup folder."),
+        ]),
         HelpTopic(id: "passwords", title: "Passwords and Touch ID", symbol: "key", blocks: [
             .text("Your everyday password opens the library on any Mac. Touch ID opens it on this Mac. If a fingerprint is added to this Mac, Touch ID stops working for the library until you enter the password and turn it on again."),
             .heading("Emergency words"),
@@ -33,7 +51,7 @@ extension Help {
             .tip("Finish imports on the old Mac first. Changes it makes after the move are not carried over."),
         ]),
         HelpTopic(id: "locking", title: "Locking", symbol: "lock", blocks: [
-            .text("The library locks when the Mac sleeps, when its screen locks, after a time without use, and when you quit. If an import is running, the window locks at once and the library closes when the import is done."),
+            .text("The library locks when the Mac sleeps, when its screen locks, after a time without use, and when you quit. Playing a video counts as use. If an import is running, the window locks at once and the library closes when the import is done."),
             .keys([("⌃⌘L", "Lock now"), ("⌘O", "Import"), ("⌘,", "Settings"), ("⌘?", "Help")]),
         ]),
         HelpTopic(id: "settings", title: "Settings", symbol: "gearshape", blocks: [

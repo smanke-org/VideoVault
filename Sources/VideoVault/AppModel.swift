@@ -12,7 +12,14 @@ final class AppModel: ObservableObject {
     /// The window is locked while an import still has the library open behind it.
     @Published private(set) var isCovered = false
     @Published var problem: String?
-    @Published var sidebar: SidebarItem? = .all
+    @Published var sidebar: SmartList? = .all
+    @Published var selection: Set<UUID> = []
+    @Published var showInfo = false
+    @Published private(set) var player: Player?
+    @Published private(set) var opening = false
+    @Published private(set) var backupNote: String?
+    @Published var editingTags = false
+    let art = ArtStore()
 
     private var lastUse = Date(), watchers: Set<AnyCancellable> = [], timer: Timer?, monitor: Any?
 
@@ -39,6 +46,8 @@ final class AppModel: ObservableObject {
             let limit = AppSettings.shared.autoLockMinutes
             if limit > 0, self.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { self.lock() }
             if self.isCovered, !self.queue.isBusy { self.isCovered = false; self.library.lock() }
+            if self.player?.isPlaying == true { self.lastUse = Date(); if beats % 6 == 0 { self.saveHistory() } }
+            self.background()
             if beats % 3 == 0 { Task { await self.library.refreshLocations() } }
         } }
     }
@@ -49,7 +58,7 @@ final class AppModel: ObservableObject {
     func lock() {
         guard library.state == .open || library.state == .needsNewPasswords else { return }
         for w in NSApp.windows { if let s = w.attachedSheet { w.endSheet(s) } }
-        problem = nil
+        problem = nil; closePlayer(); art.clear(); selection = []; editingTags = false; library.stopArtwork()
         if queue.isBusy { isCovered = true } else { queue.clearFinished(); library.lock() }
     }
     func unlock(password: String) async throws {
@@ -60,6 +69,52 @@ final class AppModel: ObservableObject {
         let c = LAContext(); c.localizedReason = "unlock your video library"; c.localizedFallbackTitle = ""
         if isCovered { try await library.checkTouchID(c); isCovered = false } else { try await library.unlockWithTouchID(c) }
         lastUse = Date()
+    }
+
+    // MARK: Playing
+
+    private var play = Play(device: ""), playBase = 0.0, showing = 0
+    func open(_ id: UUID, at: Double? = nil) {
+        guard isOpen, !opening else { return }; closePlayer(); opening = true; showing += 1; let mine = showing
+        Task {
+            defer { opening = false }
+            do {
+                let p = try await library.player(for: id, at: at); guard isOpen, mine == showing else { return p.close() }
+                p.volume = AppSettings.shared.volume; play = Play(device: Host.current().localizedName ?? "Mac"); p.onChange = { [weak self] in self?.saveHistory() }
+                if let f = p.subtitleTracks.firstIndex(where: \.isForced) { p.selectSubtitle(f) }
+                player = p; MainWindow.shared.setPlaying(true); p.play()
+            } catch { problem = error.localizedDescription }
+        }
+    }
+    func playSelection() { if let id = selection.first, selection.count == 1 { open(id) } }
+    /// Keeps the place and the history. A failure to save shows in the library window, so nothing is said here.
+    func saveHistory() { guard let p = player, p.watched > 0 else { return }; play.seconds = p.watched; try? library.record(p.video.id, play, position: p.time) }
+    func closePlayer() {
+        showing += 1; guard let p = player else { return }; p.onChange = nil; p.pause(); saveHistory(); AppSettings.shared.volume = p.volume; p.close(); player = nil; MainWindow.shared.setPlaying(false)
+        if let w = MainWindow.shared.window, w.styleMask.contains(.fullScreen), p.enteredFullScreen { w.toggleFullScreen(nil) }
+        NSCursor.setHiddenUntilMouseMoves(false)
+    }
+
+    // MARK: Pictures and backup, when nothing else is going on
+
+    private var artRunning = false, artTried: Set<UUID> = [], nextBackup = Date.distantPast
+    private func background() {
+        guard isOpen, !queue.isBusy, player?.isPlaying != true, !artRunning, library.backupProgress == nil else { return }
+        if let v = library.videos.first(where: { $0.poster == nil && !$0.artFailed && !artTried.contains($0.id) && library.status[$0.location] == .connected }) {
+            artRunning = true; artTried.insert(v.id); Task { try? await library.makeArtwork(v.id); artRunning = false; background() }; return
+        }
+        guard let b = library.backup, library.isBackupConnected, Date() > nextBackup else { return }
+        let last = b.last ?? .distantPast; if -last.timeIntervalSinceNow > 86_400 || library.videos.contains(where: { $0.added > last }) { backUp() }
+    }
+    func backUp() {
+        guard isOpen, library.backupProgress == nil else { return }; backupNote = nil
+        Task { do { try await library.backUp() } catch { if error as? VaultError != .cancelled { backupNote = error.localizedDescription }; nextBackup = Date().addingTimeInterval(3600) } }
+    }
+    func remakeArt(_ ids: Set<UUID>) { attempt { for id in ids { try await self.library.makeArtwork(id) } } }
+    /// Uses the moment on screen for the picture or the start of the clip.
+    func useMoment(clip: Bool) {
+        guard let p = player, let v = library.videos.first(where: { $0.id == p.video.id }) else { return }; let t = p.time
+        attempt { try await self.library.makeArtwork(v.id, at: clip ? v.posterTime : t, clipAt: clip ? t : v.clipStart) }
     }
 
     // MARK: Importing
@@ -95,4 +150,15 @@ final class AppModel: ObservableObject {
     func shutDown() async { queue.cancelAll(); await queue.finish(); if library.state == .open { await library.syncNow() }; library.lock(); await library.settle() }
 }
 
-enum SidebarItem: Hashable { case all, lastImport, location(UUID) }
+/// Pictures shown in the window, kept in memory only and dropped when the library locks.
+final class ArtStore {
+    private let cache = NSCache<NSUUID, CGImage>(); private var turn = 0
+    init() { cache.totalCostLimit = 300 << 20 }
+    func clear() { turn += 1; cache.removeAllObjects() }
+    func ready(_ v: Video) -> CGImage? { v.poster.flatMap { cache.object(forKey: $0.id as NSUUID) } }
+    func picture(_ v: Video, _ l: Library) async -> CGImage? {
+        guard let f = v.poster else { return nil }; if let i = ready(v) { return i }; let t = turn
+        guard let d = await l.bytes(f, of: v), let i = await Task.detached(operation: { CGImageSourceCreateWithData(d as CFData, [kCGImageSourceShouldCache: false] as CFDictionary).flatMap { CGImageSourceCreateImageAtIndex($0, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) } }).value, t == turn else { return nil }
+        cache.setObject(i, forKey: f.id as NSUUID, cost: i.bytesPerRow * i.height); return i
+    }
+}

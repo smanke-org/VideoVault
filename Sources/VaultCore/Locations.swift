@@ -8,7 +8,7 @@ struct LocationMarker: Codable, Equatable {
 
 /// File work on a storage folder. Runs off the main thread, because a sleeping drive or a lost NAS can take a while to answer.
 enum Folder {
-    static let name = "VideoVault", marker = "location.json"
+    static let name = "VideoVault", backupName = "VideoVault Backup", marker = "location.json"
 
     static func matches(_ dir: URL, library: UUID, location: UUID) -> Bool {
         guard let d = try? Data(contentsOf: dir.appending(path: marker)), let m = try? JSONDecoder().decode(LocationMarker.self, from: d) else { return false }

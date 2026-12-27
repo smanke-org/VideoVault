@@ -11,6 +11,28 @@ public struct Track: Codable, Hashable, Sendable {
 }
 public struct Chapter: Codable, Hashable, Sendable { public var start: Double, end: Double, title: String }
 
+public protocol HasDefault { init() }
+extension Bool: HasDefault {}
+extension Int: HasDefault {}
+extension Array: HasDefault {}
+/// A field added after the first version: missing in an older library file, it starts empty instead of failing to open.
+@propertyWrapper public struct Added<T: Codable & Hashable & Sendable & HasDefault>: Codable, Hashable, Sendable {
+    public var wrappedValue: T
+    public init(wrappedValue: T) { self.wrappedValue = wrappedValue }
+    public init(from d: Decoder) throws { wrappedValue = try d.singleValueContainer().decode(T.self) }
+    public func encode(to e: Encoder) throws { var c = e.singleValueContainer(); try c.encode(wrappedValue) }
+}
+extension KeyedDecodingContainer {
+    func decode<T>(_ t: Added<T>.Type, forKey k: Key) throws -> Added<T> { try decodeIfPresent(t, forKey: k) ?? Added(wrappedValue: T()) }
+}
+
+/// One sitting with a video.
+public struct Play: Codable, Hashable, Identifiable, Sendable {
+    public var id = UUID(), date = Date(), device: String, seconds: Double = 0
+    public init(device: String) { self.device = device }
+}
+public enum ArtKind: String, Codable, Hashable, Sendable { case image, clip }
+
 public struct Video: Codable, Hashable, Identifiable, Sendable {
     public enum Container: String, Codable, Sendable { case mp4, mov, mkv }
     public var id: UUID, title: String, originalName: String, added: Date, batch: UUID, location: UUID
@@ -18,7 +40,16 @@ public struct Video: Codable, Hashable, Identifiable, Sendable {
     public var main: StoredFile, companion: StoredFile?, index: StoredFile
     public var tracks: [Track], chapters: [Chapter]
     var fingerprint: Data
-    public var files: [StoredFile] { [main, companion, index].compactMap { $0 } }
+    public var poster: StoredFile?, clip: StoredFile?, art: ArtKind?, posterTime: Double?, clipStart: Double?
+    /// Set when no picture could be made, so the app doesn't try again each time.
+    @Added public var artFailed = false
+    @Added public var played = false
+    @Added public var plays: [Play] = []
+    @Added public var tags: [String] = []
+    /// Where to resume; nil means the beginning.
+    public var position: Double?
+    public var files: [StoredFile] { [main, companion, index, poster, clip].compactMap { $0 } }
+    public var lastPlayed: Date? { plays.map(\.date).max() }
     public var sizeOnDisk: Int { files.reduce(0) { $0 + $1.sizeOnDisk } }
 }
 
@@ -26,7 +57,9 @@ public struct Location: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID, name: String, path: String, bookmark: Data?
 }
 
-struct Catalog: Codable { var created = Date(), videos: [Video] = [], locations: [Location] = [], lastBatch: UUID? }
+public struct Backup: Codable, Hashable, Sendable { public var place: Location, last: Date? }
+
+struct Catalog: Codable { var created = Date(), videos: [Video] = [], locations: [Location] = [], lastBatch: UUID?, backup: Backup? }
 
 /// The readable part of a library file: how to unlock it, and which Mac owns it. No names, titles or counts.
 struct Header: Codable, Equatable {

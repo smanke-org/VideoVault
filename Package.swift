@@ -10,7 +10,8 @@ let package = Package(
         .target(name: "CMedia",
                 cSettings: [.unsafeFlags(["-I\(brew)/ffmpeg/include", "-I\(brew)/openssl@3/include"])],
                 linkerSettings: [.unsafeFlags(["-L\(brew)/ffmpeg/lib", "-L\(brew)/openssl@3/lib"]),
-                                 .linkedLibrary("avformat"), .linkedLibrary("avcodec"), .linkedLibrary("avutil"), .linkedLibrary("crypto")]),
+                                 .linkedLibrary("avformat"), .linkedLibrary("avcodec"), .linkedLibrary("avutil"), .linkedLibrary("avfilter"), .linkedLibrary("swscale"), .linkedLibrary("swresample"),
+                                 .linkedFramework("CoreVideo"), .linkedFramework("CoreMedia"), .linkedFramework("CoreFoundation"), .linkedFramework("VideoToolbox"), .linkedLibrary("crypto")]),
         // The library itself: encryption, passwords, catalog, locations, import. No UI.
         .target(name: "VaultCore", dependencies: ["CMedia"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "VideoVault", dependencies: ["VaultCore"], swiftSettings: [.defaultIsolation(MainActor.self), .swiftLanguageMode(.v5)]),

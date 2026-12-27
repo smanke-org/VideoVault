@@ -55,3 +55,35 @@ int cm_verify(cm_io in, int place, const cm_info *info);
 
 /// Argon2id. Returns 1 on success.
 int cm_argon2id(const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t saltlen, uint32_t mem_kib, uint32_t passes, uint8_t *out, size_t outlen);
+
+
+// MARK: Playback. One decoder reads one track; nothing decoded ever leaves memory.
+
+#include <CoreVideo/CoreVideo.h>
+typedef struct cm_dec cm_dec;
+/// Opens the nth track of a kind. `io` is copied; its ctx has to stay alive until cm_dec_close.
+int cm_dec_open(cm_io io, int kind, int n, cm_dec **out);
+void cm_dec_close(cm_dec *d);
+/// Goes to the last point at or before `t` where decoding can start. Frames before `t` still come out.
+int cm_dec_seek(cm_dec *d, double t);
+/// Clockwise degrees the picture has to be turned.
+int cm_dec_rotation(cm_dec *d);
+/// Width divided by height as shown, before turning.
+double cm_dec_aspect(cm_dec *d);
+/// Next picture: 0, 1 at the end, or an error. The caller releases it.
+int cm_dec_picture(cm_dec *d, CVPixelBufferRef *out, double *pts, double *duration);
+typedef struct { float *data; int cap, frames, channels, rate; uint32_t mask; double pts; } cm_sound;
+/// Next piece of sound as interleaved floats: 0, 1 at the end, or an error. The buffer is reused; free it with cm_sound_free.
+int cm_dec_sound(cm_dec *d, cm_sound *s);
+void cm_sound_free(cm_sound *s);
+typedef struct {
+  double start, end;     ///< end < 0: until the next one
+  char *text;            ///< an ASS event line, or null
+  uint8_t *bgra; int x, y, w, h;   ///< a picture, or null. Premultiplied.
+  int canvas_w, canvas_h;
+} cm_caption;
+/// Next subtitle: 0, 1 at the end, or an error. A caption with neither text nor picture clears the screen.
+int cm_dec_caption(cm_dec *d, cm_caption *c);
+void cm_caption_free(cm_caption *c);
+/// The ASS header with its styles, or null.
+const char *cm_dec_styles(cm_dec *d);

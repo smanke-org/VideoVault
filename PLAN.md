@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, is built.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -108,7 +108,7 @@ Changing a password or removing a device replaces one locked copy, and videos ar
 
 - Every audio track is stored exactly as it came in.
 - Apple's player cannot play some formats, mainly DTS and TrueHD. For those, the Mac converts the audio live during playback, in memory, to a supported multichannel format. The video and the stored audio are not changed.
-- **Convert Audio** is optional: for one video, a selection, or automatically at import (off by default). It adds a compatible track, so playback no longer needs live conversion.
+- **Convert Audio** (planned with phase 3, since the Mac plays every format as it is) is optional: for one video, a selection, or automatically at import (off by default). It adds a compatible track, so playback no longer needs live conversion.
 - The original track is kept unless the user chooses to remove it. Removal cannot be undone and asks first.
 - TrueHD Atmos and DTS:X lose height effects whenever they are converted, live or permanently. The untouched track keeps them.
 
@@ -117,7 +117,7 @@ Multiple audio tracks, subtitle tracks, and chapters are kept. DRM-protected fil
 ## 7. Streaming
 
 - **Original quality** whenever the connection can carry it: the video is sent unchanged over the encrypted connection. If the audio needs live conversion, the Mac sends converted audio alongside the original video.
-- **How it is delivered:** the Mac prepares short pieces on request (HLS) and the player switches quality by itself. Playback on the host Mac reads the encrypted file directly.
+- **How it is delivered:** the Mac prepares short pieces on request (HLS) and the player switches quality by itself. Playback on the host Mac reads the encrypted file directly and decodes every format inside the app, so nothing is converted, served or written.
 - **HDR and SDR:** both are offered, because a non-HDR display refuses an HDR-only stream.
 - **Audio on slow links:** the lowest qualities use compact stereo.
 - **Very large files:** a 1 TB, 3-hour video averages about 740 Mbps, more than Wi-Fi reliably carries. It plays untouched on the host or over fast wired networks, and at reduced quality elsewhere.
@@ -142,12 +142,16 @@ Multiple audio tracks, subtitle tracks, and chapters are kept. DRM-protected fil
 - Last position: resumes there, and resets once 95% is watched
 
 **Thumbnails**
-- On-device analysis picks a sharp, well-composed frame and avoids black frames, credits, and blur.
+- On-device analysis picks a sharp, well-composed frame and avoids black frames, credits, and blur. The clip starts just before that frame.
 - A silent 10-second clip is made at the same time.
 - Global setting for image or clip, with a per-video override. Any frame or clip start can be chosen by hand.
 - Clips play on hover (Mac), focus (Apple TV), long press (iPhone, iPad), and pinch and hold (Vision Pro, which does not tell apps where the user is looking).
 
 **Also:** search, sort, tags, title editing, and deletion from the library with confirmation.
+
+**Backup:** one folder on another drive, updated once a day and after imports. It holds the encrypted videos and the library file, so another Mac can open it directly. It mirrors the library: deleted videos leave it at the next backup.
+
+**Subtitles:** drawn in one clear style. Bold, italics and position are kept; special fonts, colors and effects are not. Dolby Vision plays as its HDR10 base; files without one (profile 5) will show wrong colors.
 
 ## 9. Deliberately left out
 

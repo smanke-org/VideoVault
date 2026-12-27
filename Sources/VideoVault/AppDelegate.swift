@@ -3,6 +3,12 @@ import VaultCore
 
 final class MainWindow {
     static let shared = MainWindow(); private(set) var window: NSWindow?
+    /// Only the picture while playing: no toolbar or title, and the same window size.
+    func setPlaying(_ on: Bool) {
+        guard let w = window else { return }; let f = w.frame
+        w.toolbar?.isVisible = !on; w.titlebarAppearsTransparent = on; w.titleVisibility = on ? .hidden : .visible; w.titlebarSeparatorStyle = on ? .none : .automatic
+        if !w.styleMask.contains(.fullScreen), w.frame != f { w.setFrame(f, display: true) }
+    }
     func show() {
         if window == nil {
             let h = NSHostingController(rootView: RootView().environmentObject(AppModel.shared)); h.sizingOptions = []
@@ -53,12 +59,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             add(m, "Lock Now", #selector(lockNow), "l", [.command, .control]); m.addItem(.separator()); add(m, "Hide VideoVault", #selector(NSApplication.hide(_:)), "h", mine: false); add(m, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], mine: false); add(m, "Show All", #selector(NSApplication.unhideAllApplications(_:)), mine: false); m.addItem(.separator()); add(m, "Quit VideoVault", #selector(NSApplication.terminate(_:)), "q", mine: false) }
         _ = menu("File") { m in add(m, "Import…", #selector(importFiles), "o"); m.addItem(.separator()); add(m, "Close", #selector(NSWindow.performClose(_:)), "w", mine: false) }
         _ = menu("Edit") { m in add(m, "Undo", Selector(("undo:")), "z", mine: false); add(m, "Redo", Selector(("redo:")), "z", [.command, .shift], mine: false); m.addItem(.separator()); add(m, "Cut", #selector(NSText.cut(_:)), "x", mine: false); add(m, "Copy", #selector(NSText.copy(_:)), "c", mine: false); add(m, "Paste", #selector(NSText.paste(_:)), "v", mine: false); add(m, "Select All", #selector(NSText.selectAll(_:)), "a", mine: false) }
+        _ = menu("Video") { m in
+            add(m, "Play", #selector(playVideo), "\r"); add(m, "Play or Pause", #selector(playPause), "p"); add(m, "Back 10 Seconds", #selector(skipBack), "\u{F702}"); add(m, "Forward 10 Seconds", #selector(skipForward), "\u{F703}"); m.addItem(.separator())
+            add(m, "Get Info", #selector(showInfo), "i"); add(m, "Add Tag…", #selector(addTag), "t"); let r = NSMenuItem(title: "Rating", action: nil, keyEquivalent: ""), s = NSMenu(title: "Rating"); r.submenu = s; m.addItem(r)
+            for n in [5, 4, 3, 2, 1, 0] { add(s, n == 0 ? "None" : String(repeating: "★", count: n), #selector(rate(_:)), "\(n)", n == 0 ? [.command, .option] : .command); s.items.last?.tag = n }
+        }
         _ = menu("View") { m in add(m, "Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control], mine: false); add(m, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], mine: false) }
         NSApp.windowsMenu = menu("Window") { m in add(m, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", mine: false); add(m, "Zoom", #selector(NSWindow.performZoom(_:)), mine: false); m.addItem(.separator()); add(m, "VideoVault Library", #selector(showMain), "0") }
         NSApp.helpMenu = menu("Help") { m in add(m, "VideoVault Help", #selector(showHelp), "?") }
         return main
     }
-    func validateMenuItem(_ i: NSMenuItem) -> Bool { i.action == #selector(lockNow) || i.action == #selector(importFiles) ? AppModel.shared.isOpen : true }
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        let m = AppModel.shared
+        return switch i.action {
+        case #selector(lockNow), #selector(importFiles): m.isOpen
+        case #selector(playVideo): m.isOpen && m.player == nil && m.selection.count == 1
+        case #selector(playPause), #selector(skipBack), #selector(skipForward): m.player != nil
+        case #selector(showInfo): m.isOpen && m.player == nil
+        case #selector(addTag): m.isOpen && m.player == nil && !m.selection.isEmpty
+        case #selector(rate(_:)): m.isOpen && (m.player != nil || !m.selection.isEmpty)
+        default: true
+        }
+    }
+    @objc func playVideo() { AppModel.shared.playSelection() }
+    @objc func playPause() { AppModel.shared.player?.toggle() }
+    @objc func skipBack() { AppModel.shared.player?.skip(-10) }
+    @objc func skipForward() { AppModel.shared.player?.skip(10) }
+    @objc func showInfo() { AppModel.shared.showInfo.toggle() }
+    @objc func addTag() { AppModel.shared.editingTags = true }
+    @objc func rate(_ i: NSMenuItem) { let m = AppModel.shared, ids = m.player.map { [$0.video.id] } ?? m.selection; m.attempt { try m.library.rate(ids, i.tag) } }
     @objc func showMain() { MainWindow.shared.show() }
     @objc func importFiles() { MainWindow.shared.show(); AppModel.shared.chooseFiles() }
     @objc func lockNow() { AppModel.shared.lock() }

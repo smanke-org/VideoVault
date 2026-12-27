@@ -78,9 +78,12 @@ final class VaultWriter {
 public final class VaultReader: @unchecked Sendable {
     let fd: Int32, key: SymmetricKey, id: UUID
     public let length: Int
-    private let lock = NSLock(); private var cache: [Int: Data] = [:], order: [Int] = []
+    private let state = NSCondition(); private var cache: [Int: Data] = [:], order: [Int] = [], loading: Set<Int> = [], planned: Set<Int> = [], at = 0
+    private let ahead: Int, helpers = OperationQueue()
     /// `fromDisk` drops what the Mac still has in memory, so a check reads what is really stored.
-    public init(url: URL, file: StoredFile, fromDisk: Bool = false) throws {
+    /// `ahead` reads that many chunks before they are asked for, which is what makes a network drive play smoothly.
+    public init(url: URL, file: StoredFile, fromDisk: Bool = false, ahead: Int = 0) throws {
+        self.ahead = ahead; helpers.maxConcurrentOperationCount = 4; helpers.qualityOfService = .userInitiated
         fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC); key = SymmetricKey(data: file.key); id = file.id; length = file.length
         if fd < 0 { throw posix("The video could not be opened") }
         if fromDisk {
@@ -88,9 +91,33 @@ public final class VaultReader: @unchecked Sendable {
             if n > 0, let m = mmap(nil, n, PROT_READ, MAP_SHARED, fd, 0), m != MAP_FAILED { msync(m, n, MS_INVALIDATE); munmap(m, n) }
         }
     }
-    deinit { close(fd) }
+    /// A small file that's already decrypted in memory.
+    init(memory d: Data) throws { fd = -1; key = SymmetricKey(size: .bits256); id = UUID(); length = d.count; ahead = 0; whole = d }
+    private var whole: Data?
+    deinit { if fd >= 0 { close(fd) } }
     public func chunk(_ i: Int) throws -> Data {
-        if let d = lock.withLock({ cache[i] }) { return d }
+        if let whole { return whole.subdata(in: i * chunkSize..<min(length, (i + 1) * chunkSize)) }
+        state.lock(); at = i; plan(after: i)
+        while loading.contains(i) { state.wait() }
+        if let d = cache[i] { state.unlock(); return d }
+        loading.insert(i); state.unlock()
+        return try load(i)
+    }
+    /// Called with the lock held.
+    private func plan(after i: Int) {
+        guard ahead > 0 else { return }
+        for n in i + 1..<i + 1 + ahead where n * chunkSize < length && cache[n] == nil && !loading.contains(n) && !planned.contains(n) {
+            planned.insert(n)
+            helpers.addOperation { [weak self] in
+                guard let self else { return }; self.state.lock(); self.planned.remove(n)
+                // A jump elsewhere in the video makes earlier plans pointless.
+                guard self.cache[n] == nil, !self.loading.contains(n), n > self.at, n <= self.at + self.ahead else { self.state.unlock(); return }
+                self.loading.insert(n); self.state.unlock(); _ = try? self.load(n)
+            }
+        }
+    }
+    private func load(_ i: Int) throws -> Data {
+        var got: Data?; defer { state.lock(); loading.remove(i); if let got { cache[i] = got; order.append(i); if order.count > 16 + ahead * 2 { cache[order.removeFirst()] = nil } }; state.broadcast(); state.unlock() }
         let plain = min(chunkSize, length - i * chunkSize); var buf = Data(count: plain + tagSize), done = 0
         while done < buf.count {
             let left = buf.count - done, n = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress! + done, left, off_t(i * (chunkSize + tagSize) + done)) }
@@ -100,8 +127,7 @@ public final class VaultReader: @unchecked Sendable {
         }
         guard let box = try? AES.GCM.SealedBox(nonce: nonce(i), ciphertext: buf.prefix(plain), tag: buf.suffix(tagSize)),
               let d = try? AES.GCM.open(box, using: key, authenticating: aad(id, i)) else { throw VaultError.damaged("The stored video") }
-        lock.withLock { if cache[i] == nil { cache[i] = d; order.append(i); if order.count > 16 { cache[order.removeFirst()] = nil } } }
-        return d
+        got = d; return d
     }
     /// Reads up to the end of one chunk; empty at the end of the file.
     public func read(at off: Int, max n: Int) throws -> Data {

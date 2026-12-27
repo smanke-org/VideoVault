@@ -184,8 +184,9 @@ extension Library {
     /// Moves videos to another location: copy, check the copy, record it, and only then remove the old files.
     public func move(_ ids: Set<UUID>, to target: UUID, progress: @escaping (Int, Int) -> Void = { _, _ in }) async throws {
         guard let to = directory(target) else { throw VaultError.unavailable(name(target)) }
-        let list = videos.filter { ids.contains($0.id) && $0.location != target }; isImporting = true; defer { isImporting = false }
-        for (n, v) in list.enumerated() {
+        let list = videos.filter { ids.contains($0.id) && $0.location != target }; isImporting = true; isMoving = true; stopArtwork(); defer { isImporting = false; isMoving = false }
+        for (n, was) in list.enumerated() {
+            guard let v = videos.first(where: { $0.id == was.id }) else { continue }
             progress(n, list.count); guard let from = readable(v.location) else { throw VaultError.unavailable(name(v.location)) }
             if let f = Folder.freeSpace(to), f < v.sizeOnDisk + 200_000_000 { throw VaultError.noSpace(needed: Int64(v.sizeOnDisk), free: f) }
             try await Task.detached { let g = Gate(); do { for f in v.files { try Media.copyEncrypted(from.appending(path: f.fileName), f, to: to, gate: g) } } catch { for f in v.files { try? FileManager.default.removeItem(at: to.appending(path: f.fileName)) }; throw error } }.value

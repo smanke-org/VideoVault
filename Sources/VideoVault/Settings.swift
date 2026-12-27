@@ -44,6 +44,7 @@ struct GeneralSettings: View {
             if login.needsApproval { Button("Allow in System Settings…") { login.openLoginItemsSettings() } }
             AppearancePicker(onChange: {}); Toggle("Ask before quitting", isOn: $settings.confirmQuit)
         } header: { Text("VideoVault") } footer: { if !settings.showInDock && !settings.showInMenuBar { Caption(AppPresence.hiddenEverywhereNote(appName: "VideoVault", settingsName: "its window")) } }
+        Section("Thumbnails") { Picker("When pointing at a video", selection: $settings.playClips) { Text("Play a short clip").tag(true); Text("Show the picture only").tag(false) }; Caption("Right-click a video to choose differently for that one. Clips are silent.") }
         UpdateSections()
         Section { Button("What's New in This Version…") { if let w = SettingsWindow.shared.window { WhatsNew.shared.present(on: w, asked: true) } } }
     }
@@ -105,6 +106,7 @@ struct StorageSettings: View {
     @Bindable private var settings = AppSettings.shared
     @State private var removing: Location?
     @State private var error: String?
+    @State private var restoring = false
     private func attempt(_ f: @escaping () async throws -> Void) { error = nil; Task { do { try await f() } catch { self.error = error.localizedDescription } } }
     var body: some View {
         if !model.isOpen { Section { Caption("Unlock the library to see where its videos are stored.") } } else {
@@ -112,7 +114,7 @@ struct StorageSettings: View {
             Section {
                 ForEach(l.locations) { p in
                     HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) { Text(p.name); Caption(p.path); Caption("\(l.videos.count { $0.location == p.id }) videos · " + LocationLabel.describe(l.status[p.id], l.free[p.id])) }
+                        VStack(alignment: .leading, spacing: 2) { Text(p.name); Caption(p.path); Caption((l.videos.count { $0.location == p.id } == 1 ? "1 video · " : "\(l.videos.count { $0.location == p.id }) videos · ") + LocationLabel.describe(l.status[p.id], l.free[p.id])) }
                         Spacer(); if l.status[p.id] == .missing { Button("Locate…") { if let u = AppModel.chooseFolder("Choose the VideoVault folder for “\(p.name)”.", create: false) { attempt { try await l.locate(p.id, at: u) } } } }
                         Button("Remove…") { removing = p }.disabled(l.locations.count < 2)
                     }
@@ -120,6 +122,20 @@ struct StorageSettings: View {
                 Button("Add Location…") { if let u = AppModel.chooseFolder("Choose a folder on this Mac, an external drive, or a network drive.") { attempt { try await l.addLocation(u) } } }
                 Notice(text: error)
             } header: { Text("Locations") }
+            Section {
+                if let b = l.backup {
+                    VStack(alignment: .leading, spacing: 2) { Text(b.place.name); Caption(b.place.path); Caption(l.backupProgress.map { "Backing up \($0.done) of \($0.of)…" } ?? (b.last.map { "Last backed up \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not backed up yet") + (l.isBackupConnected ? "" : " · Not connected")) }
+                    Notice(text: model.backupNote)
+                    HStack {
+                        if l.backupProgress != nil { Button("Stop") { l.stopBackup() } } else { Button("Back Up Now") { model.backUp() }.disabled(!l.isBackupConnected) }
+                        Button("Use as Storage…") { restoring = true }.disabled(!l.isBackupConnected || l.backupProgress != nil); Button("Stop Using") { attempt { try l.forgetBackup() } }.disabled(l.backupProgress != nil)
+                    }
+                } else {
+                    Caption("There is no export, so the library can be the only copy of a video. A backup on another drive stays encrypted and opens with the same password.")
+                    Button("Choose Backup Folder…") { if let u = AppModel.chooseFolder("Choose a folder on a different drive for the encrypted backup.") { attempt { try await l.setBackup(u); model.backUp() } } }
+                }
+            } header: { Text("Backup") }
+            .confirmationDialog("Use the backup as storage?", isPresented: $restoring) { Button("Use as Storage") { attempt { let n = try await l.useBackup(); error = nil; model.problem = n == 1 ? "1 video now plays from the backup. Choose a new backup folder soon." : "\(n) videos now play from the backup. Choose a new backup folder soon." } }; Button("Cancel", role: .cancel) {} } message: { Text("For when a drive is lost for good. Videos whose own storage isn't connected will use their backup copies, and that storage is forgotten. You'll need a new backup.") }
             Section { Picker("Import new videos to", selection: $settings.importTo) { Text("The one with the most space").tag(UUID?.none); ForEach(l.locations) { Text($0.name).tag(Optional($0.id)) } } }
             .confirmationDialog("Stop using “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) { Button("Remove", role: .destructive) { if let r = removing { attempt { try await l.removeLocation(r.id) } } }; Button("Cancel", role: .cancel) {} } message: { Text("Only an empty location can be removed. Move or delete its videos first.") }
         }
