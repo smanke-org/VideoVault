@@ -5,6 +5,9 @@
 #include <libavutil/dovi_meta.h>
 #include <libavutil/pixdesc.h>
 #include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define CK(x) do { if ((r = (x)) < 0) goto end; } while (0)
 void cm_quiet(void) { av_log_set_level(AV_LOG_QUIET); }   /* messages can contain file names */
@@ -25,31 +28,41 @@ static void copy_tag(char *d, size_t n, AVDictionary *m, const char *k) { AVDict
 static int fits(int container, enum AVCodecID id) { return avformat_query_codec(av_guess_format(fmt_name(container), 0, 0), id, FF_COMPLIANCE_EXPERIMENTAL) == 1; }
 
 /* Some films name their HDR colors only in the picture data, not in the file's header. Decode one picture to find out; the copy then says so in its own header. */
-static void color_from_picture(const char *src, int stream, AVCodecParameters *c) {
+/* The original comes as an open file. Reading by position keeps each opening apart. */
+typedef struct { int fd; int64_t at, size; } from;
+static int frd(void *o, uint8_t *b, int n) { from *f = o; ssize_t r = pread(f->fd, b, n, f->at); if (r > 0) f->at += r; return r == 0 ? AVERROR_EOF : r < 0 ? AVERROR(errno) : (int)r; }
+static int64_t fsk(void *o, int64_t p, int w) { from *f = o; w &= ~AVSEEK_FORCE; if (w == AVSEEK_SIZE) return f->size; int64_t t = w == SEEK_SET ? p : w == SEEK_CUR ? f->at + p : f->size + p; if (t < 0) return AVERROR(EINVAL); return f->at = t; }
+static void src_close(AVFormatContext **ic) { if (!*ic) return; AVIOContext *pb = (*ic)->pb; avformat_close_input(ic); if (pb) { av_free(pb->opaque); av_freep(&pb->buffer); avio_context_free(&pb); } }
+static int src_open(cm_src s, AVFormatContext **ic, AVDictionary **o) {
+  struct stat st; if (fstat(s.fd, &st)) return AVERROR(errno); from *f = av_mallocz(sizeof *f); f->fd = s.fd; f->size = st.st_size;
+  AVIOContext *pb = avio_alloc_context(av_malloc(1 << 18), 1 << 18, 0, f, frd, 0, fsk); *ic = avformat_alloc_context(); (*ic)->pb = pb; (*ic)->flags |= AVFMT_FLAG_CUSTOM_IO;
+  int r = avformat_open_input(ic, s.name, 0, o); if (r < 0) { av_free(f); av_freep(&pb->buffer); avio_context_free(&pb); } return r;
+}
+static void color_from_picture(cm_src src, int stream, AVCodecParameters *c) {
   const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(c->format); if (c->codec_type != AVMEDIA_TYPE_VIDEO || c->color_trc != AVCOL_TRC_UNSPECIFIED || !d || d->comp[0].depth < 10) return;
-  const AVCodec *k = avcodec_find_decoder(c->codec_id); AVFormatContext *ic = 0; AVCodecContext *dc = 0; AVPacket *p = av_packet_alloc(); AVFrame *f = av_frame_alloc(); AVDictionary *o = 0; av_dict_set(&o, "protocol_whitelist", "file", 0);
-  if (k && p && f && avformat_open_input(&ic, src, 0, &o) >= 0 && stream < (int)ic->nb_streams && (dc = avcodec_alloc_context3(k)) && avcodec_parameters_to_context(dc, c) >= 0 && avcodec_open2(dc, k, 0) >= 0)
+  const AVCodec *k = avcodec_find_decoder(c->codec_id); AVFormatContext *ic = 0; AVCodecContext *dc = 0; AVPacket *p = av_packet_alloc(); AVFrame *f = av_frame_alloc(); AVDictionary *o = 0; av_dict_set(&o, "protocol_whitelist", "none", 0);
+  if (k && p && f && src_open(src, &ic, &o) >= 0 && stream < (int)ic->nb_streams && (dc = avcodec_alloc_context3(k)) && avcodec_parameters_to_context(dc, c) >= 0 && avcodec_open2(dc, k, 0) >= 0)
     for (int n = 0, got = 0; n < 120 && !got && av_read_frame(ic, p) >= 0; av_packet_unref(p)) {
       if (p->stream_index != stream) continue;
       n++; avcodec_send_packet(dc, p);
       if (avcodec_receive_frame(dc, f) >= 0) { got = 1; c->color_trc = f->color_trc; if (f->color_primaries != AVCOL_PRI_UNSPECIFIED) c->color_primaries = f->color_primaries; if (f->colorspace != AVCOL_SPC_UNSPECIFIED) c->color_space = f->colorspace; }
     }
-  av_dict_free(&o); av_packet_free(&p); av_frame_free(&f); avcodec_free_context(&dc); avformat_close_input(&ic);
+  av_dict_free(&o); av_packet_free(&p); av_frame_free(&f); avcodec_free_context(&dc); src_close(&ic);
 }
 
 /* Real containers only. A playlist renamed to .mkv would otherwise pull in other files. */
 #define FORMATS "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf,asf_o,mpegts,mpeg,mpegvideo,m4v,flv,live_flv,ogg,mxf,rm,dv,wtv,nut,yuv4mpegpipe"
-static int open_source(const char *src, AVFormatContext **ic) {
-  int r; AVDictionary *o = 0; av_dict_set(&o, "fflags", "+genpts", 0); av_dict_set(&o, "protocol_whitelist", "file", 0);   /* a playlist file must not fetch anything */
+static int open_source(cm_src src, AVFormatContext **ic) {
+  int r; AVDictionary *o = 0; av_dict_set(&o, "fflags", "+genpts", 0); av_dict_set(&o, "protocol_whitelist", "none", 0);   /* a playlist file must not fetch anything */
   av_dict_set(&o, "format_whitelist", FORMATS, 0);
-  r = avformat_open_input(ic, src, 0, &o); av_dict_free(&o); if (r < 0) return r;
+  r = src_open(src, ic, &o); av_dict_free(&o); if (r < 0) return r;
   if ((r = avformat_find_stream_info(*ic, 0)) < 0) return r;
   for (unsigned i = 0; i < (*ic)->nb_streams; i++) color_from_picture(src, i, (*ic)->streams[i]->codecpar);
   return r;
 }
 
-int cm_probe(const char *src, cm_info *info) {
-  memset(info, 0, sizeof *info); AVFormatContext *ic = 0; int r = 0, videos = 0;
+int cm_probe(cm_src src, cm_info *info) {
+  cm_info_free(info); memset(info, 0, sizeof *info); AVFormatContext *ic = 0; int r = 0, videos = 0;
   CK(open_source(src, &ic));
   info->tracks = av_calloc(ic->nb_streams + 1, sizeof(cm_track));
   int ok[3] = {1, 1, 1};
@@ -90,7 +103,7 @@ int cm_probe(const char *src, cm_info *info) {
     o->start = c->start * av_q2d(c->time_base); o->end = c->end * av_q2d(c->time_base); copy_tag(o->title, sizeof o->title, c->metadata, "title"); }
   r = 0;
 end:
-  avformat_close_input(&ic); if (r < 0) cm_info_free(info); return r;
+  src_close(&ic); if (r < 0) cm_info_free(info); return r;
 }
 
 /* ---- Hashing. Containers frame the same coded data differently, so only the data itself is hashed. ---- */
@@ -154,7 +167,7 @@ static int open_out(AVFormatContext **oc, int container, cm_io *io) {
 }
 static void close_out(AVFormatContext *oc) { if (!oc) return; if (oc->pb) { av_freep(&oc->pb->buffer); avio_context_free(&oc->pb); } avformat_free_context(oc); }
 
-int cm_import(const char *src, cm_io out, cm_io comp, int extra_delay, cm_info *info) {
+int cm_import(cm_src src, cm_io out, cm_io comp, int extra_delay, cm_info *info) {
   int r = 0, *map = 0, cap = 4096; AVFormatContext *ic = 0, *oc = 0, *cc = 0; AVPacket *p = av_packet_alloc(); fix *fx = 0; hasher *hs = 0; cm_track **tr = 0;
   CK(open_source(src, &ic)); int ns = ic->nb_streams;
   map = av_malloc_array(ns, sizeof(int)); fx = av_calloc(ns, sizeof(fix)); hs = av_calloc(ns, sizeof(hasher)); tr = av_calloc(ns, sizeof(cm_track *));
@@ -205,7 +218,7 @@ int cm_import(const char *src, cm_io out, cm_io comp, int extra_delay, cm_info *
   for (int i = 0; i < ns; i++) if (tr[i]) CC_SHA256_Final(tr[i]->hash, &hs[i].h);
   r = 0;
 end:
-  close_out(oc); close_out(cc); avformat_close_input(&ic); av_packet_free(&p); av_free(map); av_free(fx); av_free(hs); av_free(tr); return r;
+  close_out(oc); close_out(cc); src_close(&ic); av_packet_free(&p); av_free(map); av_free(fx); av_free(hs); av_free(tr); return r;
 }
 
 int cm_verify(cm_io in, int place, const cm_info *info) {

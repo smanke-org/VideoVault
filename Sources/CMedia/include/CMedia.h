@@ -8,7 +8,22 @@ typedef struct {
   int (*read)(void *, uint8_t *, int);
   int (*write)(void *, const uint8_t *, int);
   int64_t (*seek)(void *, int64_t, int);
+  struct cm_pool *pool;  ///< whose readers to use, or null for a new one each time
 } cm_io;
+
+/// Video files are only ever parsed by VideoVaultReader, a separate sandboxed process that never has a key. These functions ask it.
+/// A pool keeps a few readers running for one video. They're never shared between videos.
+typedef struct cm_pool cm_pool;
+cm_pool *cm_pool_new(int encodes);   ///< `encodes`: cm_out_video will be used
+void cm_pool_free(cm_pool *p);
+#define CM_GONE (-77003)   ///< the reader crashed, or said something it shouldn't
+/// Asks a reader to break out: to open `file`, reach the network, start a program and so on. 0 when nothing worked.
+int cm_reader_escapes(const char *file);
+#ifdef DEBUG
+void cm_patience(int ms);   ///< how long a silent reader is waited for
+#endif
+/// An original, opened by the app for reading. `name` only carries the file extension, as a hint.
+typedef struct { int fd; const char *name; cm_pool *pool; } cm_src;
 
 enum { CM_VIDEO = 0, CM_AUDIO = 1, CM_SUBTITLE = 2, CM_FONT = 3 };
 enum { CM_NOT_STORED = -1, CM_MAIN = 0, CM_COMPANION = 1 };
@@ -43,11 +58,11 @@ void cm_quiet(void);
 void cm_info_free(cm_info *i);
 
 /// Reads the tracks and chooses where each will be stored. Copies nothing.
-int cm_probe(const char *src, cm_info *info);
+int cm_probe(cm_src src, cm_info *info);
 /// Copies every track untouched: video and audio through `out`, subtitles and fonts through `companion`.
 /// `info` comes from cm_probe; this fills in keyframes, packet counts and hashes.
 /// `extra_delay` is raised by the caller when CM_REORDER comes back.
-int cm_import(const char *src, cm_io out, cm_io companion, int extra_delay, cm_info *info);
+int cm_import(cm_src src, cm_io out, cm_io companion, int extra_delay, cm_info *info);
 #define CM_REORDER (-77001)
 /// Reads a stored file back and compares every track with the hashes made from the source.
 int cm_verify(cm_io in, int place, const cm_info *info);

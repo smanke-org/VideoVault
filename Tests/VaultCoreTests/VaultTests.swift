@@ -1,3 +1,4 @@
+import CMedia
 import CryptoKit
 import Foundation
 import Testing
@@ -64,6 +65,18 @@ private func files(_ u: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath:
     @Test func anOldCopyDoesntWin() async throws {
         let r = try Rig(); defer { r.done() }; let a = try await r.fresh(); let old = r.root.appending(path: "old"); try fm.copyItem(at: r.disk("1").appending(path: "VideoVault"), to: old); _ = await importing(a, ["rec.ts"]); a.lock(); await a.settle()
         let b = try r.mac("B"); await #expect(throws: (any Error).self) { try await b.takeOver(from: old, secret: password, emergency: false) }; #expect(b.state == .none); try await b.takeOver(from: r.disk("1"), secret: password, emergency: false); #expect(b.videos.count == 1)
+    }
+    /// The process that parses videos tries to open files, reach the network, start programs and look at this process.
+    @Test func theReaderCantGetOut() throws {
+        let u = fixtures.appending(path: "full.mkv"); #expect(fm.isReadableFile(atPath: u.path)); #expect(cm_reader_escapes(u.path) == 0)
+    }
+    /// A video that crashes the reader is a video that can't be read, and nothing more.
+    @Test func aCrashedReaderIsReplaced() async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.fresh(); #expect(await importing(l, ["movtext.mp4"]).allSatisfy { $0.phase == .done }); let v = l.videos[0], f = try VaultReader(url: l.url(v.main, in: v.location)!, file: v.main)
+        let d = try TrackDecoder(f, .video); #expect(try d.picture() != nil)
+        var kids = [pid_t](repeating: 0, count: 64); let n = proc_listchildpids(getpid(), &kids, Int32(MemoryLayout<pid_t>.size * 64)); #expect(n > 0); for k in kids.prefix(Int(n)) where k > 0 { kill(k, SIGKILL) }
+        #expect(throws: VaultError.self) { while try d.picture() != nil {} }; #expect(throws: VaultError.self) { _ = try d.picture() }; #expect(throws: VaultError.self) { try d.seek(0) }
+        #expect(try TrackDecoder(f, .video).picture() != nil)
     }
     @Test func playlistsInDisguiseAreRefused() async throws {
         let r = try Rig(); defer { r.done() }; let l = try await r.fresh(), p = r.root.appending(path: "trick.mkv"); try fm.copyItem(at: fixtures.appending(path: "rec.ts"), to: r.root.appending(path: "private.ts")); try "ffconcat version 1.0\nfile private.ts\n".write(to: p, atomically: true, encoding: .utf8)

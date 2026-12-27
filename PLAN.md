@@ -201,7 +201,18 @@ Approximate library size, to size the drives and backup. This does not hold up b
 
 ## Security review, December 2026
 
-Two independent reviews, one of the network side and one of storage. Neither found a way for a stranger on the network to get in, or to read videos or metadata from a drive, NAS or backup without a password. Everything they found is fixed except:
+Two independent reviews, one of the network side and one of storage. Neither found a way for a stranger on the network to get in, or to read videos or metadata from a drive, NAS or backup without a password. Everything they found is fixed except one point, accepted:
 
-- **Reading video files happens in the same process that holds the keys.** A malicious video that exploited a fault in the media library could reach them. The remedy is a sandboxed helper that does the reading and never sees a key. Until then, only import videos from sources you trust.
 - A photographed Apple TV pairing code lets someone else's Mac claim that Apple TV. It gives them nothing from this library.
+
+### The video reader
+
+Video files are only parsed by `VideoVaultReader`, a separate process inside the app. The app itself no longer links FFmpeg, and `build_app.sh` stops if it ever does.
+
+- Each video gets its own readers. One closes itself into a sandbox before it sees any data: no files (only the system's own code), no network, no other programs, no environment. It never receives a key.
+- It gets an original as an already open, read-only file, and stored videos piece by piece from the app, which does all encryption. Pictures come back as shared surfaces.
+- The system service that checks the encoders' signatures can reach the internet, so it stays shut out. The encoder list is loaded before the sandbox closes instead.
+- The app checks every answer, and gives up on a reader that crashes, misbehaves or goes silent for 30 seconds (3 minutes while it reads an original, whose drive may have to wake up).
+- A hijacked reader could still see the one video it's reading, and return wrong pictures or a wrong copy of it. It can't reach other videos, the catalog, passwords or keys.
+- `Tools/fuzz-reader.sh` plays a hostile reader against the app's side. The tests ask a real reader to break out.
+- Measured on an M-series Mac with a 4K HDR film: same pixels, 172 pictures a second instead of 177, imports at 1.27 GB/s instead of 1.4, about 25 ms to start.

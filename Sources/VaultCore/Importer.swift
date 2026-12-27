@@ -13,7 +13,10 @@ final class Gate: @unchecked Sendable {
     func pass() throws { c.lock(); defer { c.unlock() }; while paused && !cancelled { c.wait() }; if cancelled { throw VaultError.cancelled } }
 }
 
-private final class WriteBox { let w: VaultWriter, gate: Gate, progress: (Int) -> Void
+/// A few sandboxed readers kept running for one video.
+final class ReaderPool: @unchecked Sendable { let p: OpaquePointer?; init(encodes: Bool = false) { p = cm_pool_new(encodes ? 1 : 0) }; deinit { cm_pool_free(p) } }
+
+private final class WriteBox { let w: VaultWriter, gate: Gate, progress: (Int) -> Void; var pool: ReaderPool?
     init(_ w: VaultWriter, _ g: Gate, _ p: @escaping (Int) -> Void) { self.w = w; gate = g; progress = p }
     var io: cm_io { cm_io(ctx: Unmanaged.passUnretained(self).toOpaque(), read: nil, write: { c, p, n in
         let b = Unmanaged<WriteBox>.fromOpaque(c!).takeUnretainedValue()
@@ -21,19 +24,20 @@ private final class WriteBox { let w: VaultWriter, gate: Gate, progress: (Int) -
     }, seek: { c, o, w in
         let b = Unmanaged<WriteBox>.fromOpaque(c!).takeUnretainedValue().w
         if w == 0x10000 { return Int64(b.length) }; guard w == SEEK_SET, o >= 0 else { return -1 }; b.seek(Int(o)); return o
-    }) } }
+    }, pool: pool?.p) } }
 /// Lets the media code read an encrypted file as if it were plain. Decrypted bytes stay in memory.
 final class ReadBox { let r: VaultReader, gate: Gate?, progress: ((Int) -> Void)?; var pos = 0
-    init(_ r: VaultReader, gate: Gate? = nil, progress: ((Int) -> Void)? = nil) { self.r = r; self.gate = gate; self.progress = progress }
+    let pool: ReaderPool?
+    init(_ r: VaultReader, gate: Gate? = nil, pool: ReaderPool? = nil, progress: ((Int) -> Void)? = nil) { self.r = r; self.pool = pool; self.gate = gate; self.progress = progress }
     var io: cm_io { cm_io(ctx: Unmanaged.passUnretained(self).toOpaque(), read: { c, p, n in
         let b = Unmanaged<ReadBox>.fromOpaque(c!).takeUnretainedValue()
         do { try b.gate?.pass(); let d = try b.r.read(at: b.pos, max: Int(n)); d.copyBytes(to: p!, count: d.count); b.pos += d.count; b.progress?(b.pos); return Int32(d.count) } catch { b.gate?.fail(error); return -1 }
     }, write: nil, seek: { c, o, w in
         let b = Unmanaged<ReadBox>.fromOpaque(c!).takeUnretainedValue()
-        switch w { case 0x10000: return Int64(b.r.length)
-        case SEEK_SET: b.pos = Int(o); case SEEK_CUR: b.pos += Int(o); case SEEK_END: b.pos = b.r.length + Int(o); default: return -1 }
-        return Int64(b.pos)
-    }) } }
+        let p: Int64; switch w { case 0x10000: return Int64(b.r.length)
+        case SEEK_SET: p = o; case SEEK_CUR: p = Int64(b.pos) + o; case SEEK_END: p = Int64(b.r.length) + o; default: return -1 }
+        guard p >= 0, p < 1 << 50 else { return -1 }; b.pos = Int(p); return p
+    }, pool: pool?.p) } }
 
 private func text<T>(_ t: T) -> String { withUnsafeBytes(of: t) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } }
 
@@ -49,7 +53,7 @@ enum Media {
     }
     static func message(_ r: Int32, _ gate: Gate) -> Error {
         if let e = gate.error { return e }
-        let e = String(cString: cm_err(r))
+        let e = String(cString: cm_err(r)); if r == CM_GONE { return VaultError.media("This file is damaged in a way that stopped the video reader, so it wasn't imported.") }
         return VaultError.media(r == CM_MISMATCH ? "The stored copy didn't match the original, so it was discarded." : e.contains("Stream not found") ? "No video was found in this file." : e.contains("Decoder not found") ? "This file is damaged, protected, or in an unknown format." : e.contains("Input/output") || e.contains("Invalid data") ? "This file is incomplete or damaged." : "This file couldn't be read: \(e)")
     }
 
@@ -57,8 +61,11 @@ enum Media {
 
     /// Copies, saves, reads back and compares one file. On any problem nothing is left behind.
     static func store(_ src: URL, size: Int, in dir: URL, gate: Gate, phase: @escaping (ImportItem.Phase, Double) -> Void) throws -> Stored {
-        cm_quiet(); var info = cm_info(); defer { cm_info_free(&info) }
-        var r = cm_probe(src.path, &info); guard r >= 0 else { throw message(r, gate) }
+        // The reader gets the open file, never its name or a way to open another.
+        let fd = open(src.path, O_RDONLY | O_CLOEXEC); guard fd >= 0 else { throw posix("This file couldn't be opened") }; defer { close(fd) }
+        let pool = ReaderPool(), hint = strdup("x." + String(src.pathExtension.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))); defer { free(hint); withExtendedLifetime(pool) {} }
+        let from = cm_src(fd: fd, name: hint, pool: pool.p); var info = cm_info(); defer { cm_info_free(&info) }
+        var r = cm_probe(from, &info); guard r >= 0 else { throw message(r, gate) }
         let need = Int64(size) + Int64(size / 50) + 200_000_000
         if let free = Folder.freeSpace(dir), free < need { throw VaultError.noSpace(needed: need, free: free) }
         var made: [URL] = [], keep = false; defer { if !keep { for u in made { try? FileManager.default.removeItem(at: u) } } }
@@ -68,7 +75,7 @@ enum Media {
         for delay in Int32(0)...12 {   // how far pictures are reordered isn't always declared correctly
             let w = WriteBox(try VaultWriter(url: main), gate) { phase(.copying, min(1, Double($0) / Double(max(size, 1)))) }
             var c: WriteBox?; if info.has_companion != 0 { comp = part(); c = WriteBox(try VaultWriter(url: comp!, headChunks: 256), gate) { _ in } }
-            r = cm_import(src.path, w.io, c?.io ?? cm_io(), delay, &info)
+            r = cm_import(from, w.io, c?.io ?? cm_io(), delay, &info)
             if r == CM_REORDER, delay < 12 { for u in made { try? FileManager.default.removeItem(at: u) }; made = []; main = part(); comp = nil; continue }
             guard r >= 0 else { throw message(r, gate) }
             mainFile = try w.w.finish(); compFile = try c?.w.finish(); break
@@ -77,7 +84,7 @@ enum Media {
 
         // Read back from the disk and compare with what came out of the original.
         func check(_ u: URL, _ f: StoredFile, _ place: Int32) throws {
-            let b = ReadBox(try VaultReader(url: u, file: f, fromDisk: true), gate: gate) { p in if place == CM_MAIN { phase(.verifying, min(1, Double(p) / Double(max(f.length, 1)))) } }
+            let b = ReadBox(try VaultReader(url: u, file: f, fromDisk: true), gate: gate, pool: pool) { p in if place == CM_MAIN { phase(.verifying, min(1, Double(p) / Double(max(f.length, 1)))) } }
             r = withExtendedLifetime(b) { cm_verify(b.io, place, &info) }; guard r >= 0 else { throw message(r, gate) }
         }
         try check(main, mainFile, Int32(CM_MAIN)); if let comp, let compFile { try check(comp, compFile, Int32(CM_COMPANION)) }

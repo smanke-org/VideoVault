@@ -9,7 +9,7 @@ final class Streamer: @unchecked Sendable {
     struct Sound { var codec: String, channels: Int, rate: Int, copy: Bool, end: Double, index: Int, track: Track }
     static let piece: Int64 = 4096 * 24   // samples, about 2 seconds
     let video: Video, tiers: [Tier], sounds: [Sound], cuts: [Double]
-    private let reader: VaultReader, companion: VaultReader?, ready: SoundFile?, gate = Gate(), info: Track
+    private let reader: VaultReader, companion: VaultReader?, ready: SoundFile?, gate = Gate(), pool = ReaderPool(encodes: true), info: Track
     /// Conversions share the Mac's one video engine, so only a few run at a time.
     private static let busy = DispatchSemaphore(value: 4), q = DispatchQueue(label: "stream", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock(); private var kept: [String: Data] = [:], captions: [Int: [Caption]] = [:]
@@ -19,7 +19,7 @@ final class Streamer: @unchecked Sendable {
         video = v; reader = try VaultReader(url: main, file: v.main, ahead: 6); companion = try c.flatMap { u in try v.companion.map { try VaultReader(url: u, file: $0, ahead: 2) } }
         guard let t = v.tracks.first(where: { $0.kind == .video }) else { throw VaultError.media("There's no picture in this video.") }; info = t
         var name = [CChar](repeating: 0, count: 64), level: Int32 = 0, n: Int32 = 0, tracks = [cm_out_track](repeating: cm_out_track(), count: 32)
-        let box = ReadBox(reader, gate: gate), r = cm_out_info(box.io, &name, &level, &tracks, 32, &n); withExtendedLifetime(box) {}
+        let box = ReadBox(reader, gate: gate, pool: pool), r = cm_out_info(box.io, &name, &level, &tracks, 32, &n); withExtendedLifetime(box) {}
         if r < 0 { throw VaultError.media("This video can't be streamed: \(String(cString: cm_err(r)))") }
         let d = try TrackDecoder(reader, .video), codec = String(cString: name), hdr = t.hdr > 0
 
@@ -93,7 +93,7 @@ final class Streamer: @unchecked Sendable {
     }
     func live(_ kind: Character, _ n: Int, _ i: Int?) throws -> Data {
         guard let d = pieces(kind, n), i.map({ d.indices.contains($0) }) ?? true else { throw VaultError.media("No such piece") }
-        try gate.pass(); let first = i == nil ? 1 : 0 as Int32, box = ReadBox(reader, gate: gate); var b = cm_buf(), r: Int32
+        try gate.pass(); let first = i == nil ? 1 : 0 as Int32, box = ReadBox(reader, gate: gate, pool: pool); var b = cm_buf(), r: Int32
         if kind == "v" {
             let t = tiers[n], a = cuts[i ?? 0], e = cuts[(i ?? 0) + 1]
             r = t.copy ? cm_out_copy(box.io, Int32(CM_VIDEO), 0, first, a, i == cuts.count - 2 ? e + 60 : e, &b) : cm_out_video(box.io, first, a, i == cuts.count - 2 ? e + 60 : e, Int32(t.width), Int32(t.height), t.bitrate, info.fps, t.codec.hasPrefix("hvc1.2") ? 1 : 0, t.sdr ? 1 : 0, &b)
