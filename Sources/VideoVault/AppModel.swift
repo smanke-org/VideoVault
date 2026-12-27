@@ -36,7 +36,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Brings serving in line with the settings.
-    func applyHost() { let s = AppSettings.shared; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !Self.isTest || ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices { host.stop() } }
+    func applyHost() { let s = AppSettings.shared; queue.convertSound = s.convertAudio; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !Self.isTest || ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices { host.stop() } }
 
     func start() {
         // An iPhone can open the library for a TV. This Mac's own window stays locked.
@@ -110,6 +110,7 @@ final class AppModel: ObservableObject {
         if let v = library.videos.first(where: { $0.poster == nil && !$0.artFailed && !artTried.contains($0.id) && library.status[$0.location] == .connected }) {
             artRunning = true; artTried.insert(v.id); Task { try? await library.makeArtwork(v.id); artRunning = false; background() }; return
         }
+        if let id = library.nextSound { artRunning = true; Task { do { try await library.makeSound(id) } catch { if error as? VaultError != .cancelled { problem = "The audio couldn't be converted: \(error.localizedDescription)" } }; artRunning = false; background() }; return }
         guard let b = library.backup, library.isBackupConnected, Date() > nextBackup else { return }
         let last = b.last ?? .distantPast; if -last.timeIntervalSinceNow > 86_400 || library.videos.contains(where: { $0.added > last }) { backUp() }
     }
@@ -117,6 +118,7 @@ final class AppModel: ObservableObject {
         guard isOpen, library.backupProgress == nil else { return }; backupNote = nil
         Task { do { try await library.backUp() } catch { if error as? VaultError != .cancelled { backupNote = error.localizedDescription }; nextBackup = Date().addingTimeInterval(3600) } }
     }
+    func setSound(_ ids: Set<UUID>, _ on: Bool) { attempt { try await self.library.setSound(ids, on); self.background() } }
     func remakeArt(_ ids: Set<UUID>) { attempt { for id in ids { try await self.library.makeArtwork(id) } } }
     /// Uses the moment on screen for the picture or the start of the clip.
     func useMoment(clip: Bool) {

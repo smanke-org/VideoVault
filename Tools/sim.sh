@@ -11,14 +11,14 @@ B="$(swift build --show-bin-path)/VideoVault"; codesign -f -s "$(security find-i
 VV_FIXTURES=x VIDEOVAULT_TEST_DIR="$T/mac" VIDEOVAULT_TEST_PORT=8799 VIDEOVAULT_SHOTS="$O" VV_SERVE="$1" VV_PLACE="$T/disk" VV_LOCK=1 "$B" > $O/mac.log 2>&1 & MAC=$!
 wait_for() { for _ in $(seq 1 ${3:-60}); do grep -q "$1" $2 2>/dev/null && return 0; sleep 0.5; done; echo "NO $1"; return 1; }
 trap 'kill $MAC $P1 $P2 2>/dev/null; rm -rf "$T"' EXIT
-wait_for "SERVE CODE" $O/mac.log 40 || exit 1; C=$(sed -n 's/^SERVE CODE //p' $O/mac.log)
+wait_for "SERVE CODE" $O/mac.log 120 || exit 1; C=$(sed -n 's/^SERVE CODE //p' $O/mac.log)
 SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_SCAN="$C" SIMCTL_CHILD_VV_AUTO=1 xcrun simctl launch --console --terminate-running-process "$PH" com.smanke.VideoVault.phone > $O/phone.log 2>&1 & P1=$!
 wait_for "VV PAIRED" $O/phone.log; kill $P1
 if [ -n "$DEVICE" ]; then   # a real Apple TV, found over the network; the simulated iPhone still approves
   xcrun devicectl device install app --device "$DEVICE" .build/dd-VideoVaultTV/Build/Products/Debug-appletvos/VideoVault.app >/dev/null || exit 1
   xcrun devicectl device process launch --console --terminate-existing --environment-variables "{\"VV_RESET\":\"1\",\"VV_PLAY\":\"${PLAY:-1}\",\"VV_QUALITY\":\"${QUALITY:-auto}\"}" --device "$DEVICE" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
 else
-SIMCTL_CHILD_VV_HOST=8799 SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_PLAY="${PLAY:-1}" xcrun simctl launch --console --terminate-running-process "$TV" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
+SIMCTL_CHILD_VV_HOST=8799 SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_PLAY="${PLAY:-1}" SIMCTL_CHILD_VV_QUALITY="${QUALITY:-auto}" xcrun simctl launch --console --terminate-running-process "$TV" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
 fi
 wait_for "VV CODE" $O/tv.log; C=$(sed -n 's/^VV CODE //p' $O/tv.log | tr -d '\r')
 SIMCTL_CHILD_VV_SCAN="$C" SIMCTL_CHILD_VV_AUTO=1 xcrun simctl launch --console --terminate-running-process "$PH" com.smanke.VideoVault.phone > $O/phone2.log 2>&1 & P1=$!

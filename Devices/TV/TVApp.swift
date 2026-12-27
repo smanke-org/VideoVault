@@ -152,6 +152,8 @@ struct ClipView: UIViewRepresentable {
 }
 
 struct DetailView: View {
+    /// HDR needs the TV to change modes, which tvOS only allows with this setting on.
+    private var needsMatching: Bool { AVPlayer.eligibleForHDRPlayback && UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first?.avDisplayManager.isDisplayCriteriaMatchingEnabled == false }
     @EnvironmentObject var model: TVModel
     let id: UUID
     @State private var picture: UIImage?
@@ -164,6 +166,7 @@ struct DetailView: View {
                     Text([Duration.seconds(v.duration).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)), v.summary].joined(separator: " · ")).foregroundStyle(.secondary)
                     if !v.tags.isEmpty { Text(v.tags.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) }
                     if !v.available { Label("The drive it's on isn't connected to the Mac.", systemImage: "externaldrive.badge.xmark").foregroundStyle(.orange) }
+                    if v.hdr, needsMatching { Label("This plays without HDR. To get HDR, open Settings › Video and Audio › Match Content on this Apple TV and turn on Match Dynamic Range.", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary) }
                     HStack(spacing: 24) {
                         Button { model.play(v, at: nil) } label: { Label(v.position.map { "Resume at " + Duration.seconds($0).formatted(.time(pattern: v.duration >= 3600 ? .hourMinuteSecond : .minuteSecond)) } ?? "Play", systemImage: "play.fill") }
                         if v.position != nil { Button { model.play(v, at: 0) } label: { Label("Start Over", systemImage: "arrow.counterclockwise") } }

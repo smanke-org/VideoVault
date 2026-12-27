@@ -16,7 +16,7 @@ final class AppSettings {
     }()
 
     enum Key {
-        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress"
+        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio"
     }
 
     /// "Ask before quitting" in General.
@@ -33,6 +33,8 @@ final class AppSettings {
     var playClips: Bool { didSet { defaults.set(playClips, forKey: Key.clips); AppModel.shared.host.playClips = playClips } }
     var serveDevices: Bool { didSet { defaults.set(serveDevices, forKey: Key.serve); AppModel.shared.applyHost() } }
     var extraAddress: String { didSet { defaults.set(extraAddress, forKey: Key.address); AppModel.shared.host.extraAddress = extraAddress } }
+    /// Off by default: sound is stored untouched, and converted while a device plays it.
+    var convertAudio: Bool { didSet { defaults.set(convertAudio, forKey: Key.convert); AppModel.shared.queue.convertSound = convertAudio } }
     var volume: Float { didSet { defaults.set(volume, forKey: Key.volume) } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: Key.grid) } }
 
@@ -56,6 +58,7 @@ final class AppSettings {
     private init() {
         defaults.register(defaults: [Key.confirmQuit: true, Key.autoLock: 10, Key.clips: true, Key.volume: 1.0, Key.grid: true, Key.serve: true])
         confirmQuit = defaults.bool(forKey: Key.confirmQuit)
+        convertAudio = defaults.bool(forKey: Key.convert)
         autoLockMinutes = defaults.integer(forKey: Key.autoLock)
         importTo = defaults.string(forKey: Key.importTo).flatMap(UUID.init)
         serveDevices = defaults.bool(forKey: Key.serve); extraAddress = defaults.string(forKey: Key.address) ?? ""

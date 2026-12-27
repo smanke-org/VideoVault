@@ -313,6 +313,11 @@ import LocalAuthentication
         }
     }
     var isImporting = false
+    /// How far the conversion that is running has come.
+    @Published public internal(set) var soundProgress: Double?
+    @Published var soundGate: (UUID, Gate)?
+    public var soundVideo: UUID? { soundGate?.0 }
+    var soundTried: Set<UUID> = []
     private var uncleaned: Set<UUID> = []
 
     private func scheduleSync() { if syncTask != nil { syncAgain = true; return }; syncTask = Task { await syncOnce(); syncTask = nil; if syncAgain { syncAgain = false; scheduleSync() } } }

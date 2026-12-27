@@ -247,7 +247,7 @@ import UniformTypeIdentifiers
         if let s = streams[v.id], s.file == v.main.id, s.s.video.location == v.location { streams[v.id]!.used = Date(); return s.s }
         guard let m = library.url(v.main, in: v.location) else { throw LinkError.refused("The drive this video is on isn't connected to the Mac.") }
         guard let x = await library.bytes(v.index, of: v) else { throw LinkError.refused("This video can't be read.") }
-        let c = v.companion.flatMap { library.url($0, in: v.location) }, s = try await Task.detached { try Streamer(v, main: m, companion: c, index: x) }.value
+        let c = v.companion.flatMap { library.url($0, in: v.location) }, a = v.sound.flatMap { library.url($0, in: v.location) }, s = try await Task.detached { try Streamer(v, main: m, companion: c, index: x, sound: a) }.value
         guard library.state == .open, !sessions.isEmpty else { s.stop(); throw LinkError.locked }
         if let o = streams[v.id], o.file == v.main.id { return o.s }; streams[v.id] = (s, Date(), v.main.id); return s
     }

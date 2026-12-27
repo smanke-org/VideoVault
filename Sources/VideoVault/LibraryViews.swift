@@ -31,7 +31,7 @@ extension Video {
         let n = t.width > 3000 || t.height > 1600 ? "4K" : t.width > 1700 || t.height > 1000 ? "1080p" : t.width > 1100 || t.height > 700 ? "720p" : "\(t.height)p"
         return n + (t.dolbyVision > 0 ? " Dolby Vision" : t.hdr == 1 ? " HDR10" : t.hdr == 2 ? " HLG" : "")
     }
-    var sound: String { let a = tracks.filter { $0.kind == .audio }; guard let f = a.first(where: \.isDefault) ?? a.first else { return "None" }
+    var soundName: String { let a = tracks.filter { $0.kind == .audio }; guard let f = a.first(where: \.isDefault) ?? a.first else { return "None" }
         let names = ["truehd": "TrueHD", "dts": f.profile.contains("DTS") ? f.profile : "DTS", "eac3": "Dolby Digital Plus", "ac3": "Dolby Digital", "aac": "AAC", "flac": "FLAC", "opus": "Opus", "mp3": "MP3", "vorbis": "Vorbis", "wmav1": "WMA", "wmav2": "WMA", "wmapro": "WMA Pro"]
         let ch = [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][f.channels] ?? "\(f.channels) ch"; return "\(names[f.codec] ?? (f.codec.hasPrefix("pcm_") ? "PCM" : nil) ?? f.codec.uppercased()) \(ch)" + (a.count > 1 ? " +\(a.count - 1)" : "") }
     var length: String { Duration.seconds(duration).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond)) }
@@ -121,7 +121,7 @@ struct LibraryView: View {
             TableColumn("Rating", value: \.rating) { v in Stars(rating: v.rating) { n in model.attempt { try model.library.rate([v.id], n) } } }.width(min: 80, ideal: 86)
             TableColumn("Length", value: \.duration) { Text($0.length).monospacedDigit() }.width(min: 60, ideal: 70)
             TableColumn("Picture") { Text($0.resolution) }.width(min: 60, ideal: 90)
-            TableColumn("Sound") { Text($0.sound) }.width(min: 70, ideal: 120)
+            TableColumn("Sound") { Text($0.soundName) }.width(min: 70, ideal: 120)
             TableColumn("Size", value: \.sizeOnDisk) { Text($0.sizeOnDisk.formatted(.byteCount(style: .file))).monospacedDigit() }.width(min: 60, ideal: 80)
             TableColumn("Added", value: \.added) { Text($0.added.formatted(date: .abbreviated, time: .shortened)) }.width(min: 90, ideal: 150)
         }
@@ -141,6 +141,8 @@ struct LibraryView: View {
                 Button("Same as Settings") { model.attempt { try model.library.setArt(ids, nil) } }; Button("Picture Only") { model.attempt { try model.library.setArt(ids, .image) } }; Button("Play Clip When Pointing") { model.attempt { try model.library.setArt(ids, .clip) } }
                 Divider(); Button("Choose Again Automatically") { model.remakeArt(ids) }
             }
+            let need = picked.filter(\.needsSound)
+            if !need.isEmpty { if need.allSatisfy(\.wantsSound) { Button("Remove Converted Audio") { model.setSound(ids, false) } } else { Button("Convert Audio for Devices") { model.setSound(ids, true) } } }
             Button(picked.allSatisfy(\.played) ? "Mark as Unwatched" : "Mark as Watched") { let on = !picked.allSatisfy(\.played); model.attempt { try model.library.setPlayed(ids, on) } }
             Button("Clear Play History") { model.attempt { try model.library.clearHistory(ids) } }
             let places = model.library.locations.filter { l in model.library.status[l.id] == .connected && picked.contains { $0.location != l.id } }
@@ -215,6 +217,11 @@ struct VideoCell: View {
 }
 
 struct InfoPanel: View {
+    private func soundState(_ v: Video) -> String {
+        if !v.needsSound { return "Sent as it is" }; if v.sound != nil { return "Converted" }; if v.soundFailed { return "Couldn't be converted" }
+        if model.library.soundVideo == v.id { return "Converting, \((model.library.soundProgress ?? 0).formatted(.percent.precision(.fractionLength(0))))" }
+        return v.wantsSound ? "Waiting to convert" : "Converted while playing"
+    }
     @EnvironmentObject var model: AppModel
     @State private var title = ""
     @State private var tags = ""
@@ -225,7 +232,7 @@ struct InfoPanel: View {
                 Section { TextField("Title", text: $title).autocorrectionDisabled().onSubmit { model.attempt { try model.library.rename(v.id, to: title) } }; LabeledContent("Rating") { Stars(rating: v.rating) { n in model.attempt { try model.library.rate([v.id], n) } } }
                     TextField("Tags", text: $tags, prompt: Text("Separated by commas")).autocorrectionDisabled().onSubmit { model.attempt { try model.library.setTags(v.id, tags.components(separatedBy: ",")) } } }
                 Section("Details") {
-                    LabeledContent("Length", value: v.length); LabeledContent("Picture", value: "\(v.picture?.width ?? 0) × \(v.picture?.height ?? 0), \(v.resolution)"); LabeledContent("Format", value: (v.picture?.codec ?? "").uppercased()); LabeledContent("Sound", value: v.sound)
+                    LabeledContent("Length", value: v.length); LabeledContent("Picture", value: "\(v.picture?.width ?? 0) × \(v.picture?.height ?? 0), \(v.resolution)"); LabeledContent("Format", value: (v.picture?.codec ?? "").uppercased()); LabeledContent("Sound", value: v.soundName); LabeledContent("On devices", value: soundState(v))
                     LabeledContent("Subtitles", value: "\(v.tracks.count { $0.kind == .subtitle && $0.stored })"); LabeledContent("Size", value: v.sizeOnDisk.formatted(.byteCount(style: .file))); LabeledContent("Added", value: v.added.formatted(date: .abbreviated, time: .shortened)); LabeledContent("Original name", value: v.originalName); LabeledContent("Stored in", value: model.library.locations.first { $0.id == v.location }?.name ?? "")
                 }
                 Section("History") {

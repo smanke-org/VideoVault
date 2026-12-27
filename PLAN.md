@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built and works in simulators; it still has to pass on the two real Apple TVs and a real iPhone, and Convert Audio is still to do.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and a real iPhone still has to be tried.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -108,8 +108,8 @@ Changing a password or removing a device replaces one locked copy, and videos ar
 
 - Every audio track is stored exactly as it came in.
 - Apple's player cannot play some formats, mainly DTS and TrueHD. For those, the Mac converts the audio live during playback, in memory, to a supported multichannel format. The video and the stored audio are not changed.
-- **Convert Audio** (planned with phase 3, since the Mac plays every format as it is) is optional: for one video, a selection, or automatically at import (off by default). It adds a compatible track, so playback no longer needs live conversion.
-- The original track is kept unless the user chooses to remove it. Removal cannot be undone and asks first.
+- **Convert Audio** is optional: for one video, a selection, or automatically at import (off by default). The converted sound is saved in its own encrypted file beside the video, holding exactly the lossless pieces the Mac would otherwise make live, so the video's own file is never rewritten. The Mac does it in the background and carries on after a lock or a restart.
+- The original track is always kept, and the Mac keeps playing it. Removing the converted sound gives its space back.
 - TrueHD Atmos and DTS:X lose height effects whenever they are converted, live or permanently. The untouched track keeps them.
 
 Multiple audio tracks, subtitle tracks, and chapters are kept. DRM-protected files (such as store purchases and rentals) cannot be imported.

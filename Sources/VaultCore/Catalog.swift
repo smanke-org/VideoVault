@@ -43,12 +43,16 @@ public struct Video: Codable, Hashable, Identifiable, Sendable {
     public var poster: StoredFile?, clip: StoredFile?, art: ArtKind?, posterTime: Double?, clipStart: Double?
     /// Set when no picture could be made, so the app doesn't try again each time.
     @Added public var artFailed = false
+    /// Sound converted ahead of time for devices; the original stays in `main`.
+    public var sound: StoredFile?
+    @Added public var wantsSound = false
+    @Added public var soundFailed = false
     @Added public var played = false
     @Added public var plays: [Play] = []
     @Added public var tags: [String] = []
     /// Where to resume; nil means the beginning.
     public var position: Double?
-    public var files: [StoredFile] { [main, companion, index, poster, clip].compactMap { $0 } }
+    public var files: [StoredFile] { [main, companion, index, poster, clip, sound].compactMap { $0 } }
     public var lastPlayed: Date? { plays.map(\.date).max() }
     public var sizeOnDisk: Int { files.reduce(0) { $0 + $1.sizeOnDisk } }
 }

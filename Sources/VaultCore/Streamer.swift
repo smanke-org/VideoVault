@@ -9,12 +9,13 @@ final class Streamer: @unchecked Sendable {
     struct Sound { var codec: String, channels: Int, rate: Int, copy: Bool, end: Double, index: Int, track: Track }
     static let piece: Int64 = 4096 * 24   // samples, about 2 seconds
     let video: Video, tiers: [Tier], sounds: [Sound], cuts: [Double]
-    private let reader: VaultReader, companion: VaultReader?, gate = Gate(), info: Track
+    private let reader: VaultReader, companion: VaultReader?, ready: SoundFile?, gate = Gate(), info: Track
     /// Conversions share the Mac's one video engine, so only a few run at a time.
     private static let busy = DispatchSemaphore(value: 4), q = DispatchQueue(label: "stream", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock(); private var kept: [String: Data] = [:], captions: [Int: [Caption]] = [:]
 
-    init(_ v: Video, main: URL, companion c: URL?, index: Data) throws {
+    init(_ v: Video, main: URL, companion c: URL?, index: Data, sound: URL? = nil) throws {
+        ready = sound.flatMap { u in v.sound.flatMap { try? SoundFile(u, $0) } }
         video = v; reader = try VaultReader(url: main, file: v.main, ahead: 6); companion = try c.flatMap { u in try v.companion.map { try VaultReader(url: u, file: $0, ahead: 2) } }
         guard let t = v.tracks.first(where: { $0.kind == .video }) else { throw VaultError.media("There's no picture in this video.") }; info = t
         var name = [CChar](repeating: 0, count: 64), level: Int32 = 0, n: Int32 = 0, tracks = [cm_out_track](repeating: cm_out_track(), count: 32)
@@ -87,6 +88,10 @@ final class Streamer: @unchecked Sendable {
     // MARK: Pieces
 
     func piece(_ kind: Character, _ n: Int, _ i: Int?) throws -> Data {
+        if kind == "a", let ready, sounds.indices.contains(n), !sounds[n].copy, let d = try? ready.piece(sounds[n], i, of: pieces(kind, n)?.count ?? 0) { return d }
+        return try live(kind, n, i)
+    }
+    func live(_ kind: Character, _ n: Int, _ i: Int?) throws -> Data {
         guard let d = pieces(kind, n), i.map({ d.indices.contains($0) }) ?? true else { throw VaultError.media("No such piece") }
         try gate.pass(); let first = i == nil ? 1 : 0 as Int32, box = ReadBox(reader, gate: gate); var b = cm_buf(), r: Int32
         if kind == "v" {

@@ -129,6 +129,8 @@ public struct ImportItem: Identifiable, Equatable, Sendable {
     @Published public private(set) var isPaused = false
     public var isBusy: Bool { items.contains { !$0.isFinished } }
     private let library: Library; private var gate: Gate?, runner: Task<Void, Never>?, current: UUID?
+    /// Asks for converted sound for every new video that needs it.
+    public var convertSound = false
     public init(_ l: Library) { library = l }
 
     /// Files and folders dropped together are one import, which is what the Last Import playlist shows.
@@ -171,8 +173,9 @@ public struct ImportItem: Identifiable, Equatable, Sendable {
             let id = item.id; nonisolated(unsafe) var last = Date.distantPast
             let s = try await Task.detached { [weak self] in try Media.store(src, size: size, in: dir, gate: g) { p, x in
                 guard -last.timeIntervalSinceNow > 0.1 else { return }; last = Date(); Task { @MainActor in if self?.current == id { self?.set(id, p, x) } } } }.value
-            let v = Video(id: UUID(), title: src.deletingPathExtension().lastPathComponent, originalName: src.lastPathComponent, added: Date(), batch: item.batch, location: loc, container: s.container, duration: s.duration,
+            var v = Video(id: UUID(), title: src.deletingPathExtension().lastPathComponent, originalName: src.lastPathComponent, added: Date(), batch: item.batch, location: loc, container: s.container, duration: s.duration,
                           main: s.main, companion: s.companion, index: s.index, tracks: s.tracks, chapters: s.chapters, fingerprint: print)
+            v.wantsSound = convertSound && v.needsSound
             do { try library.add(v) } catch { for f in v.files { try? FileManager.default.removeItem(at: dir.appending(path: f.fileName)) }; throw error }
             current = nil; set(id, .done, 1)
             if let i = items.firstIndex(where: { $0.id == id }) { items[i].notStored = s.tracks.filter { !$0.stored }.map { "\($0.codec) \($0.kind.rawValue)" } }

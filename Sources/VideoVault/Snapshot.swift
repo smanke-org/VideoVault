@@ -35,6 +35,7 @@ enum Snapshot {
     static func serve(_ files: [URL]) async throws {
         setvbuf(stdout, nil, _IONBF, 0); let m = AppModel.shared, l = m.library, d = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VV_PLACE"]!); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try await l.create(password: "test library password", emergency: Passwords.newEmergencyWords(), firstLocation: d); m.importFiles(files); try await Task.sleep(for: .seconds(1)); await m.queue.finish(); for v in l.videos where v.poster == nil { try? await l.makeArtwork(v.id) }; print("SERVE artwork \(l.videos.map { "\($0.poster != nil)/\($0.clip != nil)" })")
+        if ProcessInfo.processInfo.environment["VV_SOUND"] != nil { for v in l.videos where v.needsSound { try await l.setSound([v.id], true); let t = Date(); try? await l.makeSound(v.id); let n = l.videos.first { $0.id == v.id }!; print(String(format: "SERVE sound %.1f s for %.0f s of video, %.1f MB", -t.timeIntervalSinceNow, v.duration, Double(n.sound?.length ?? 0) / 1e6)) } }
         try m.host.startPairing(); print("SERVE CODE \(LinkCode.text(m.host.code!, "host"))"); var was = "", locked = false
         while true {
             if m.host.newPhone != nil { m.host.answerPhone(true); print("SERVE paired iPhone") }
@@ -66,6 +67,7 @@ enum Snapshot {
         for (v, t) in zip(l.videos, ["Harbor at Dawn", "Family Trip", "Garden Tour", "Workshop", "Concert", "Beach Day"]) { try l.rename(v.id, to: t) }
         try await l.move([l.videos[0].id], to: l.locations.first { $0.id != l.videos[0].location }!.id); await shot(main, "08-library", out)
         for v in l.videos.prefix(8) { try? await l.makeArtwork(v.id) }; try l.rate([l.videos[0].id], 4); try l.rate([l.videos[1].id], 5); try l.setTags(l.videos[0].id, ["Travel", "Boats"]); try await l.setBackup(dir("Backup Drive")); try await l.backUp()
+        if let v = l.videos.first(where: \.needsSound) { try await l.setSound([v.id], true); try await l.makeSound(v.id); m.selection = [v.id]; m.showInfo = true; await window(main, "16b-converted", out) }
         m.selection = [l.videos[4].id]; m.showInfo = true; await window(main, "16-grid", out); AppSettings.shared.showGrid = false; await window(main, "17-list", out); AppSettings.shared.showGrid = true; m.showInfo = false
         if let v = l.videos.first(where: { $0.tracks.count { $0.kind == .audio } == 3 }) {
             m.open(v.id, at: 0.6); try await Task.sleep(for: .milliseconds(900)); m.player?.isMuted = true; m.player?.selectSubtitle(0); try await Task.sleep(for: .milliseconds(500)); m.player?.pause(); await window(main, "18-player", out); print("player at \(m.player?.time ?? -1) \(m.player?.problem ?? "ok")")
@@ -80,7 +82,7 @@ enum Snapshot {
         // Locking during an import covers the window at once and closes the library when the import ends.
         try await m.unlock(password: pw); m.queue.pause(true); m.importFiles([fx.appending(path: "edit.mov")]); try await Task.sleep(for: .milliseconds(400)); if let d = m.queue.items.first(where: { if case .duplicate = $0.phase { true } else { false } }) { m.queue.retry(d.id, allowDuplicate: true) }
         try await Task.sleep(for: .milliseconds(300)); print("busy: \(m.queue.isBusy)"); m.lock(); print("covered: \(m.isCovered) open: \(m.isOpen)"); await shot(main, "14-locked-importing", out)
-        let n = l.videos.count; m.queue.pause(false); await m.queue.finish(); print("imported behind lock: \(l.videos.count - n)"); try await Task.sleep(for: .seconds(6)); print("closed after import: \(l.state)")
+        let n = l.videos.count; m.queue.pause(false); await m.queue.finish(); print("imported behind lock: \(l.videos.count - n)"); for _ in 0..<20 where l.state == .open { try await Task.sleep(for: .seconds(1)) }; print("closed after import: \(l.state)")
         try await l.unlock(emergency: words.joined(separator: " ")); await shot(main, "15-after-emergency", out); m.lock(); print("SNAPSHOT DONE")
     }
 }

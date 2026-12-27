@@ -49,6 +49,27 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
 }
 
 @Suite(.serialized) @MainActor struct HostTests {
+    @Test func convertedSoundIsWhatPlaysLive() async throws {
+        let r = try Rig(); defer { try? fm.removeItem(at: r.root) }; let l = r.lib
+        try await l.create(password: password, emergency: Passwords.newEmergencyWords(), firstLocation: r.root.appending(path: "disk"))
+        let q = ImportQueue(l); q.convertSound = true; await q.add(["full.mkv", "h264wma.mkv", "movtext.mp4"].map { fixtures.appending(path: $0) }, to: l.locations[0].id); await q.finish()
+        let dir = r.root.appending(path: "disk/VideoVault"); func names() -> Set<String> { Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.contains(".vv.") || $0.hasSuffix(".vv") } }
+        let before = names(); #expect(l.videos.contains(where: \.needsSound) && l.videos.contains { !$0.needsSound }); #expect(l.videos.allSatisfy { $0.wantsSound == $0.needsSound })
+        while let id = l.nextSound { try await l.makeSound(id) }
+        for v in l.videos where v.needsSound {
+            let f = try #require(v.sound), x = try #require(await l.bytes(v.index, of: v)), m = l.url(v.main, in: v.location)!, a = try Streamer(v, main: m, companion: nil, index: x), b = try Streamer(v, main: m, companion: nil, index: x, sound: l.url(f, in: v.location)), file = try SoundFile(l.url(f, in: v.location)!, f)
+            #expect(a.sounds.contains { !$0.copy })
+            for (n, s) in a.sounds.enumerated() where !s.copy { let c = a.pieces("a", n)!.count
+                for i in [nil] + (0..<c).map(Optional.some) { let live = try a.live("a", n, i); #expect(try file.piece(s, i, of: c) == live); #expect(try b.piece("a", n, i) == live) }
+                #expect(try file.piece(s, 0, of: c + 1) == nil) }
+        }
+        #expect(!names().contains { $0.hasSuffix(".part") }); #expect(!before.isEmpty); #expect(names().count == before.count + l.videos.count(where: \.needsSound))
+        // Taking it away restores the folder exactly; the video itself was never touched.
+        let ids = Set(l.videos.map(\.id)); try await l.setSound(ids, false); #expect(names() == before); #expect(l.nextSound == nil)
+        // Locking in the middle leaves nothing behind, and the wish is still there afterwards.
+        try await l.setSound(ids, true); let id = try #require(l.nextSound), t = Task { try await l.makeSound(id) }; while l.soundVideo == nil { await Task.yield() }; l.lock(); #expect(await fails { try await t.value }); await l.settle()
+        #expect(names() == before); try await l.unlock(password: password); #expect(await until(5) { l.nextSound == id })
+    }
     @Test func pairingAndUnlocking() async throws {
         let r = try Rig(); try await r.ready(["full.mkv"]); #expect(r.lib.devices.map(\.name).sorted() == ["Den TV", "Test iPhone"])
         // A paired TV sees nothing until it's let in, and only with its own token.
