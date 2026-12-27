@@ -74,11 +74,15 @@ struct SettingsView: View {
     @EnvironmentObject var model: PhoneModel
     @Environment(\.dismiss) private var dismiss
     @State private var unpairing = false
+    @AppStorage(LibraryModel.nearKey) private var near = 0
+    @AppStorage(LibraryModel.awayKey) private var away = 1080
+    private func limit(_ t: String, _ b: Binding<Int>) -> some View { Picker(t, selection: b) { Text("No Limit").tag(0); ForEach([1080, 720, 480, 360], id: \.self) { Text(verbatim: "Up to \($0)p").tag($0) } } }
     var body: some View {
         NavigationStack {
             Form {
                 Status()
                 Section { Button { model.scan = .tv } label: { Label("Add Apple TV", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the Apple TV and scan the code it shows. The library on the Mac has to be unlocked.") }
+                Section { limit("On Wi-Fi", $near); limit("On cellular or VPN", $away) } header: { Text("Automatic Quality") } footer: { Text("Automatic follows your connection, up to the size you choose here. 1080p can use about 4 GB an hour, 720p 2 GB and 480p 1 GB. You can pick any quality while a video plays.") }
                 Section { Text("VideoVault locks when you've been away from it for a minute. Opening it takes \(Biometry.name). Nothing is kept on this \(Biometry.device).").foregroundStyle(.secondary) } header: { Text("Privacy") }
                 Section { Button("Unpair This \(Biometry.device)…", role: .destructive) { unpairing = true } } footer: { Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")") }
             }

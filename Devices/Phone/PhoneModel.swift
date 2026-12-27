@@ -16,7 +16,7 @@ import SwiftUI
     func start() {
         if Debug.env("VV_RESET") != nil { Store.reset() }
         do { me = try Store.identity() } catch { note = error.localizedDescription; return }
-        if let p = Store.paired, let me { link = p.link(me); isPaired = true }
+        if var p = Store.paired, let me { if let x = Debug.env("VV_PORT").flatMap(UInt16.init) { p.port = x; p.hosts = ["127.0.0.1"] }; link = p.link(me); isPaired = true }
         if let c = Debug.env("VV_SCAN") { scanned(c) }
     }
     func resume() {

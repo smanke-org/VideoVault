@@ -19,7 +19,7 @@ struct PlayerView: View {
     var body: some View {
         PlayerScreen(playing: playing).ignoresSafeArea()
             .overlay { if let p = playing.problem { VStack(spacing: 30) { Text(p).multilineTextAlignment(.center); HStack(spacing: 30) { Button("Try Again") { playing.load(at: playing.time) }; Button("Close") { model.closePlayer() } } }.padding(60).background(.regularMaterial, in: .rect(cornerRadius: 30)).frame(maxWidth: 1000) } }
-            .overlay(alignment: .top) { if let s = playing.said { Text(s).padding(.horizontal, 36).padding(.vertical, 18).glassEffect().padding(.top, 60) } }
+            .overlay(alignment: .top) { if let s = playing.reconnecting ? "Reconnecting to your Mac…" : playing.said { Text(s).padding(.horizontal, 36).padding(.vertical, 18).glassEffect().padding(.top, 60) } }
     }
 }
 
@@ -69,7 +69,8 @@ struct BrowseView: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 50) {
                                 HStack { Text("VideoVault").font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
-                                ForEach(l.lists) { s in Shelf(list: s) }
+                                ForEach(model.shelves) { s in Shelf(list: s) }
+                                Playlists()
                             }.padding(.bottom, 60)
                         }.scrollClipDisabled()
                     }
@@ -90,8 +91,18 @@ struct Shelf: View {
             Label(list.name, systemImage: list.symbol).font(.headline).foregroundStyle(.secondary)
             ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 40) {
                 ForEach(v.prefix(20)) { Card(video: $0).frame(width: 400) }
-                if v.count > 20 { NavigationLink(value: list) { VStack { Image(systemName: "square.grid.2x2").font(.largeTitle); Text("See All \(v.count)") }.frame(width: 400, height: 225) }.buttonStyle(.card) }
+                if v.count > 20, let list = model.list(list.id) { NavigationLink(value: list) { VStack { Image(systemName: "square.grid.2x2").font(.largeTitle); Text("See All \(list.videos.count)") }.frame(width: 400, height: 225) }.buttonStyle(.card) }
             }.padding(.vertical, 20) }.scrollClipDisabled().scrollIndicators(.hidden)
+        }.focusSection()
+    }
+}
+/// Every list in full, by name.
+struct Playlists: View {
+    @EnvironmentObject var model: TVModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Label("Playlists", systemImage: "list.and.film").font(.headline).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 3), spacing: 30) { ForEach(model.library?.lists ?? []) { l in NavigationLink(value: l) { HStack { Image(systemName: l.symbol).frame(width: 44); Text(l.name).lineLimit(1); Spacer(minLength: 12); Text("\(l.videos.count)").foregroundStyle(.secondary) }.font(.callout).padding(22) }.buttonStyle(.card) } }.padding(.vertical, 12)
         }.focusSection()
     }
 }

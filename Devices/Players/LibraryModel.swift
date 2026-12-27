@@ -10,6 +10,19 @@ import SwiftUI
     var link: HostLink?, me: LinkIdentity?; private(set) var token = ""
     private var watch: Task<Void, Never>?, relay: Relay?, port: UInt16 = 0, lastUse = Date(), unsent: [UUID: PlayReport] = [:], byID: [UUID: RemoteVideo] = [:]
     let art = ArtStore()
+    /// What the way to the Mac carried when last measured, in kbps.
+    private var speed: Int?, measured = Date.distantPast
+
+    /// The library as rows for a home screen. A video is only in the first row it fits, and what fits nowhere else comes last.
+    var shelves: [RemoteList] {
+        var seen = Set<UUID>()
+        return (library?.lists ?? []).compactMap { l in
+            var l = l; l.videos = l.videos.filter { byID[$0] != nil && seen.insert($0).inserted }; if l.videos.isEmpty { return nil }
+            if l.id == "all", l.videos.count < byID.count { l.name = "More Videos" }; return l
+        }
+    }
+    /// The whole list behind a row.
+    func list(_ id: String) -> RemoteList? { library?.lists.first { $0.id == id } }
 
     /// The library was locked, here or on the Mac.
     func closed(_ why: String?) { leave(); note = why }
@@ -28,7 +41,7 @@ import SwiftUI
     /// Forgets everything shown and tells the Mac.
     func leave() {
         playing?.close(); playing = nil; watch?.cancel(); watch = nil; relay?.stop(); relay = nil; library = nil; byID = [:]; art.clear()
-        let t = token, l = link; token = ""; if !t.isEmpty, let l {
+        let t = token, l = link; token = ""; speed = nil; if !t.isEmpty, let l {
             let left = Array(unsent.values); unsent = [:]; let b = UIApplication.shared.beginBackgroundTask()
             Task { for r in left { try? await l.send("/s/\(t)/report", r) }; _ = try? await l.data("/s/\(t)/lock"); UIApplication.shared.endBackgroundTask(b) } }
     }
@@ -51,16 +64,40 @@ import SwiftUI
         guard let link, v.available, playing == nil else { return }; used()
         Task {
             do {
-                try await connect(link); guard playing == nil, !token.isEmpty else { return }
+                try await connect(link); await measure(); guard playing == nil, !token.isEmpty else { return }
                 playing = Playing(v, at: at ?? v.position ?? 0, model: self)
             } catch { note = error.localizedDescription }
         }
     }
-    func url(_ v: RemoteVideo, _ q: Quality) -> URL { URL(string: "http://127.0.0.1:\(port)/s/\(token)/play/\(v.id)/\(q.rawValue)/master.m3u8")! }
+    func url(_ v: RemoteVideo, _ q: Quality) -> URL { URL(string: "http://127.0.0.1:\(port)/s/\(token)/play/\(v.id)/\(StreamChoice(q, speed: speed, limit: limit).path)/master.m3u8")! }
+    /// Settings: the tallest picture Automatic may use, 0 for no limit.
+    static let nearKey = "quality.near", awayKey = "quality.away"
+    private var isAway = false
+    private var limit: Int { UserDefaults.standard.object(forKey: isAway ? Self.awayKey : Self.nearKey) as? Int ?? (isAway ? 1080 : 0) }
+    /// On a slow connection the player should fetch further ahead.
+    var isSlow: Bool { isAway || (speed ?? .max) < 30_000 }
+    /// Asks the Mac for a little noise, then more while it comes quickly. Takes a moment at home and a few seconds at worst.
+    func measure(again: Bool = false) async {
+        guard let link, !token.isEmpty, again || -measured.timeIntervalSinceNow > 120 else { return }
+        var best: Double?; _ = try? await link.data(path("ping"))
+        for n in [48 << 10, 512 << 10, 4 << 20] {
+            let t = Date(); guard let d = try? await link.data(path("speed/\(n)")), d.count == n else { break }
+            let s = -t.timeIntervalSinceNow; best = max(best ?? 0, Double(n) * 8 / max(s, 0.001) / 1000); if s > 0.25 { break }
+        }
+        isAway = await link.away || Debug.env("VV_AWAY") != nil; if let best { speed = Int(best); measured = Date() }; Debug.log("SPEED \(speed ?? 0) kbps, away \(isAway), limit \(limit)")
+    }
+    /// Whether the Mac has stopped sending, as opposed to sending slowly.
+    var isCutOff: Bool { (relay?.quiet ?? 0) > 8 }
+    /// Makes new connections to the Mac. False while it can't be reached.
+    func restore() async -> Bool {
+        guard let link, !token.isEmpty else { return false }; await link.renew()
+        do { _ = try await link.data(path("ping")) } catch LinkError.locked { closed("The library was locked on the Mac."); return false } catch { return false }
+        relay?.stop(); relay = nil; do { try await connect(link) } catch { return false }; await measure(again: true); return !token.isEmpty
+    }
     func closePlayer() { playing?.close(); playing = nil; used(); Task { await sendReports(); await refresh() } }
     private func connect(_ l: HostLink) async throws { if relay == nil { let r = try Relay(l, prefix: "/s/\(token)/play/"); port = try await r.start(); relay = r } }
     /// iOS drops the way to the Mac while an app is away, so it's made again, and a video goes on from its place, paused.
-    func reconnect() { guard let link, !token.isEmpty, relay != nil else { return }; relay?.stop(); relay = nil; Task { do { try await connect(link); playing?.load(at: playing?.time ?? 0, play: false) } catch { note = error.localizedDescription } } }
+    func reconnect() { guard let link, !token.isEmpty, relay != nil else { return }; relay?.stop(); relay = nil; Task { do { await link.renew(); try await connect(link); playing?.load(at: playing?.time ?? 0, play: false) } catch { note = error.localizedDescription } } }
     /// Makes the picture on screen the one in the library, or starts the library's clip there. Says how it went.
     func pick(_ v: RemoteVideo, at: Double, clip: Bool) async -> String { guard let link else { return "" }; do { try await link.send(path("picture"), PictureChange(video: v.id, at: at, clip: clip)); await refresh(); return clip ? "The library clip starts here now." : "This is the library picture now." } catch { return error.localizedDescription } }
     /// Kept until the Mac has it, so a dropped connection doesn't lose the place.

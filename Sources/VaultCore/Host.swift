@@ -259,7 +259,9 @@ import UniformTypeIdentifiers
             let b: PlayReport = try body(r); guard b.seconds.isFinite, b.position.isFinite, b.seconds >= 0, b.position >= 0 else { return nil }
             var x = Play(device: d.name); x.id = b.play; x.date = min(b.started, Date()); x.seconds = min(b.seconds, 86_400); sessions[i].playing = Date(); try library.record(b.video, x, position: b.position); return ok
         case "play":
-            guard p.count > 3, let q = Quality(rawValue: p[2]) else { return nil }; sessions[i].playing = Date(); return try await stream(try video(p[1])).get(p.dropFirst(3).joined(separator: "/"), q)
+            let c = p.count > 3 ? StreamChoice(p[2]) : nil; guard let c else { return nil }; sessions[i].playing = Date()
+            return try await stream(try video(p[1])).get(p.dropFirst(3).joined(separator: "/"), c.quality, speed: c.speed.map { Int64($0) * 1000 }, limit: c.limit)
+        case "speed": guard p.count > 1, let n = Int(p[1]), n > 0, n <= Self.filler.count else { return nil }; return ("application/octet-stream", Self.filler.prefix(n))
         case "captions":
             guard p.count > 2, let n = Int(p[2]) else { return nil }; let c = try await stream(try video(p[1])).subtitles(n)
             if p.count > 3 { guard let k = Int(p[3]), c.indices.contains(k), let m = c[k].image() else { return nil }; return Self.png(m).map { ("image/png", $0) } }
@@ -268,6 +270,8 @@ import UniformTypeIdentifiers
         default: return nil
         }
     }
+    /// Noise, so nothing on the way can squeeze it and make a slow connection look fast.
+    private nonisolated static let filler: Data = { var d = Data(count: 4 << 20); d.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }; return d }()
     private nonisolated static func png(_ i: CGImage) -> Data? { let d = NSMutableData(); guard let o = CGImageDestinationCreateWithData(d, UTType.png.identifier as CFString, 1, nil) else { return nil }; CGImageDestinationAddImage(o, i, nil); return CGImageDestinationFinalize(o) ? d as Data : nil }
     private func stream(_ v: Video) async throws -> Streamer {
         if let s = streams[v.id], s.file == v.main.id, s.s.video.location == v.location { streams[v.id]!.used = Date(); return s.s }

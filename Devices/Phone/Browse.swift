@@ -46,7 +46,7 @@ struct BrowseView: View {
     @ViewBuilder private var home: some View {
         if let l = model.library {
             if l.videos.isEmpty { Empty() } else if !query.isEmpty { VideoGrid(list: nil, found: found) } else {
-                ScrollView { LazyVStack(alignment: .leading, spacing: 28) { ForEach(l.lists) { Shelf(list: $0) } }.padding(.vertical, 12) }.refreshable { await model.refresh() }
+                ScrollView { LazyVStack(alignment: .leading, spacing: 28) { ForEach(model.shelves) { Shelf(list: $0) }; Playlists() }.padding(.vertical, 12) }.refreshable { await model.refresh() }
             }
         } else { Loading() }
     }
@@ -59,9 +59,19 @@ struct Shelf: View {
     let list: RemoteList
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: list) { HStack(spacing: 6) { Label(list.name, systemImage: list.symbol).font(.headline); Text("\(list.videos.count)").foregroundStyle(.secondary); Spacer(); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.contentShape(.rect) }.buttonStyle(.plain).padding(.horizontal, 16)
+            NavigationLink(value: model.list(list.id) ?? list) { HStack(spacing: 6) { Label(list.name, systemImage: list.symbol).font(.headline); Spacer(); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.contentShape(.rect) }.buttonStyle(.plain).padding(.horizontal, 16)
             ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 14) { ForEach(model.videos(list).prefix(20)) { Card(video: $0).frame(width: 220) } }.padding(.horizontal, 16) }.scrollIndicators(.hidden)
         }
+    }
+}
+/// Every list in full, by name.
+struct Playlists: View {
+    @EnvironmentObject var model: PhoneModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Playlists").font(.headline).padding(.bottom, 6)
+            ForEach(model.library?.lists ?? []) { l in NavigationLink(value: l) { HStack(spacing: 12) { Image(systemName: l.symbol).foregroundStyle(.tint).frame(width: 26); Text(l.name); Spacer(); Text("\(l.videos.count)").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.padding(.vertical, 12).contentShape(.rect) }.buttonStyle(.plain); Divider().padding(.leading, 38) }
+        }.padding(.horizontal, 16)
     }
 }
 struct VideoGrid: View {

@@ -22,7 +22,10 @@ public final class HTTPStream: @unchecked Sendable {
         } onCancel: { c.cancel() }
     }
     final class Once: @unchecked Sendable { private let l = NSLock(); private var done = false; func first() -> Bool { l.withLock { defer { done = true }; return !done } } }
+    /// How long to wait for the other side to say something, or 0 for as long as it takes.
+    var patience = 0.0
     private func more() async throws -> Bool {
+        let late = DispatchWorkItem { [c] in c.cancel() }; if patience > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: late) }; defer { late.cancel() }
         let d: Data? = try await withCheckedThrowingContinuation { k in c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 18) { d, _, end, e in if let e { k.resume(throwing: e) } else { k.resume(returning: d ?? (end ? nil : Data())) } } }
         guard let d else { return false }; buf.append(d); return true
     }
@@ -64,7 +67,15 @@ public actor HostLink {
     public private(set) var hosts: [String]
     private let q = DispatchQueue(label: "link", attributes: .concurrent)
     public init(me: LinkIdentity, host: Data, port: UInt16, hosts: [String]) { self.me = me; self.host = host; self.port = port; self.hosts = hosts }
-    public func learn(_ h: [String]) { for x in h where !hosts.contains(x) { hosts.append(x) }; hosts = Array(hosts.prefix(12)) }
+    /// The Mac's addresses as they are now. The one that works stays first.
+    public func learn(_ h: [String]) { guard !h.isEmpty else { return }; let first = hosts.prefix(1).filter { !h.contains($0) || h.first != $0 }; hosts = Array((first + h.filter { !first.contains($0) }).prefix(16)) }
+    /// Reached over cellular or a VPN, as far as the system says.
+    public private(set) var away = false
+    private var idle: [(HTTPStream, Date)] = []
+    /// Drops the connections kept for reuse, after the network changed.
+    public func renew() { for (s, _) in idle { s.c.cancel() }; idle = [] }
+    private func spare() -> HTTPStream? { while let (s, t) = idle.popLast() { if -t.timeIntervalSinceNow < 60, case .ready = s.c.state { return s }; s.c.cancel() }; return nil }
+    private func keep(_ s: HTTPStream) { if idle.count < 3 { idle.append((s, Date())) } else { s.c.cancel() } }
 
     public func connect() async throws -> HTTPStream {
         // The last good address first; the others join in if it's slow.
@@ -73,6 +84,8 @@ public actor HostLink {
             for (i, h) in list.enumerated() { g.addTask {
                 if i > 0 { try? await Task.sleep(for: .milliseconds(250 * min(i, 4))) }; if Task.isCancelled { return nil }
                 let s = HTTPStream(NWConnection(host: .init(h), port: .init(rawValue: port)!, using: me.parameters { $0 == id }))
+                // The system's own limit covers only the first step, not the secure handshake after it.
+                let late = DispatchWorkItem { s.c.cancel() }; q.asyncAfter(deadline: .now() + 8, execute: late); defer { late.cancel() }
                 do { try await s.open(on: q) } catch { s.c.cancel(); return nil }; return (h, s)
             } }
             var first: (String, HTTPStream)?
@@ -81,15 +94,23 @@ public actor HostLink {
         }
         guard let won else { try Task.checkCancellation(); throw LinkError.unreachable }
         if let i = hosts.firstIndex(of: won.0), i > 0 { hosts.remove(at: i); hosts.insert(won.0, at: 0) }
+        if let p = won.1.c.currentPath { away = p.usesInterfaceType(.cellular) || p.usesInterfaceType(.other) }
         return won.1
     }
     public func data(_ path: String, _ body: Data? = nil) async throws -> Data {
-        let s = try await connect(); defer { s.c.cancel() }
-        return try await withTaskCancellationHandler {
-            try await s.send(Data("\(body == nil ? "GET" : "POST") \(path) HTTP/1.1\r\nHost: vault\r\nConnection: close\r\nContent-Length: \(body?.count ?? 0)\r\n\r\n".utf8) + (body ?? Data()))
-            let (code, d) = try await s.response()
-            switch code { case 200, 204: return d; case 401: throw LinkError.locked; default: throw LinkError.refused(String(decoding: d, as: UTF8.self)) }
+        // Reading what's in the library can go over a connection that's already there, which saves several round trips on a slow way.
+        let again = body == nil && path.hasPrefix("/s/") && !path.hasSuffix("/lock")
+        if again, let s = spare() { do { return try await ask(s, path, nil, keep: true, patience: 6) } catch let e as LinkError { if case .unreachable = e {} else { throw e } } catch { try Task.checkCancellation() } }
+        return try await ask(try await connect(), path, body, keep: again, patience: 45)
+    }
+    private func ask(_ s: HTTPStream, _ path: String, _ body: Data?, keep k: Bool, patience: Double) async throws -> Data {
+        var good = false; defer { if good, k { keep(s) } else { s.c.cancel() } }; s.patience = patience
+        let (code, d): (Int, Data) = try await withTaskCancellationHandler {
+            try await s.send(Data("\(body == nil ? "GET" : "POST") \(path) HTTP/1.1\r\nHost: vault\r\nConnection: \(k ? "keep-alive" : "close")\r\nContent-Length: \(body?.count ?? 0)\r\n\r\n".utf8) + (body ?? Data()))
+            return try await s.response()
         } onCancel: { s.c.cancel() }
+        good = true
+        switch code { case 200, 204: return d; case 401: throw LinkError.locked; default: throw LinkError.refused(String(decoding: d, as: UTF8.self)) }
     }
     public func call<T: Decodable>(_ path: String, _ t: T.Type = T.self) async throws -> T { try JSONDecoder().decode(T.self, from: try await data(path)) }
     public func send<B: Encodable>(_ path: String, _ b: B) async throws { _ = try await data(path, try JSONEncoder().encode(b)) }
@@ -100,7 +121,9 @@ public actor HostLink {
 /// It forwards nothing unless the first request carries the session's secret, so other apps can't use it.
 public final class Relay: @unchecked Sendable {
     private let l: NWListener, q = DispatchQueue(label: "relay", attributes: .concurrent), link: HostLink, prefix: String
-    private let lock = NSLock(); private var open: [ObjectIdentifier: NWConnection] = [:]
+    private let lock = NSLock(); private var open: [ObjectIdentifier: NWConnection] = [:], heard = Date()
+    /// How long nothing has come from the Mac.
+    public var quiet: Double { lock.withLock { -heard.timeIntervalSinceNow } }
     public init(_ link: HostLink, prefix: String) throws {
         self.link = link; self.prefix = prefix
         let p = NWParameters.tcp; p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any); l = try NWListener(using: p)
@@ -121,13 +144,14 @@ public final class Relay: @unchecked Sendable {
             Task {
                 guard let s = try? await self.link.connect() else { return self.end(a, nil) }; let b = s.c; self.track(b)
                 b.stateUpdateHandler = { if case .failed = $0 { self.end(a, b) } }
-                do { try await s.send(d) } catch { return self.end(a, b) }; self.pump(a, b); self.pump(b, a)
+                do { try await s.send(d) } catch { return self.end(a, b) }; self.pump(a, b); self.pump(b, a, true)
             }
         }
     }
-    private func pump(_ a: NWConnection, _ b: NWConnection) {
+    private func pump(_ a: NWConnection, _ b: NWConnection, _ mac: Bool = false) {
         a.receive(minimumIncompleteLength: 1, maximumLength: 1 << 18) { d, _, end, e in
-            if let d, !d.isEmpty { b.send(content: d, completion: .contentProcessed { x in x == nil && !end ? self.pump(a, b) : self.end(a, b) }) } else if end || e != nil { self.end(a, b) } else { self.pump(a, b) }
+            if mac, d?.isEmpty == false { self.lock.withLock { self.heard = Date() } }
+            if let d, !d.isEmpty { b.send(content: d, completion: .contentProcessed { x in x == nil && !end ? self.pump(a, b, mac) : self.end(a, b) }) } else if end || e != nil { self.end(a, b) } else { self.pump(a, b, mac) }
         }
     }
 }

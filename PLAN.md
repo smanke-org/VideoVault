@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and an iPhone is paired. Phase 4, the iPhone and iPad player, is built.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and an iPhone is paired. Phase 4, the iPhone and iPad player, and phase 5, slow networks, are built. Real use over the VPN on cellular still has to be tried.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -125,7 +125,7 @@ Multiple audio tracks, subtitle tracks, and chapters are kept. DRM-protected fil
 - **HDR and SDR:** both are offered, because a non-HDR display refuses an HDR-only stream.
 - **Audio on slow links:** the lowest qualities use compact stereo.
 - **Very large files:** a 1 TB, 3-hour video averages about 740 Mbps, more than Wi-Fi reliably carries. It plays untouched on the host or over fast wired networks, and at reduced quality elsewhere.
-- **Reduced quality** when it cannot: the Mac converts live with its hardware video encoder, about 1080p, 720p, or 480p. The result is held in memory and never saved.
+- **Reduced quality** when it cannot: the Mac converts live with its hardware video encoder, about 1080p, 720p, 480p, or 360p. The result is held in memory and never saved.
 - Automatic by default, with a manual choice in the player. Separate limits for home and away.
 - All traffic uses a mutually authenticated, encrypted connection that only paired devices can open, inside the VPN when away.
 - Players remember the host's address, because automatic discovery does not normally cross a VPN.
@@ -191,6 +191,14 @@ The repository is private, so updates are fetched through GitHub's `gh` tool, wh
 - Opening the library uses the same signed request that opens it for a TV, so it works while the Mac is locked. A short absence pauses the video; after a minute the app locks.
 - The player is VideoVault's own. No AirPlay, no picture in picture, and nothing on the lock screen, since those would show titles or video outside the app.
 - Every player can change a video's library picture or where its clip starts.
+
+**How phase 5 is built**
+
+- Before playing, the device asks the Mac for a little noise and times it. The Mac then lists the versions that fit first, and the player starts with one of those.
+- The Mac makes the next three pieces before they're asked for. Otherwise the player takes the wait for a conversion for a slow connection and drops the quality for no reason.
+- When the Mac goes silent or playback fails, the device makes new connections and goes on from the same place, for up to 140 seconds. After 150 the Mac locks a silent device out.
+- "Away" means the connection runs over cellular or a VPN, as reported by the system.
+- Measured in simulators with a 65 Mbps 4K HDR film: at 6 Mbps it starts in 2.6 seconds and settles at 480p; at 1.5 Mbps it starts in 5 seconds at 360p. No stalls. A 15-second outage recovers by itself.
 
 The security design gets a separate review after phase 1, before real videos go in.
 

@@ -119,6 +119,22 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(await fails { try await PhoneLink.answer(.init(id: k.id, name: "", device: r.phone.id, at: Date()), allow: true, w, second, keys: keys) }); let none: UnlockResult = try await r.phoneLink.call("/unlock/result/\(k.id)"); #expect(none.token == nil)
         r.lib.lock(); await r.lib.settle(); #expect(r.lib.state == .locked); let t2 = try await PhoneLink.open(r.phoneLink) { r.keys }; #expect(r.lib.state == .open); #expect(!(await fails { _ = try await r.phoneLink.data("/s/\(t2)/library") })); await r.done()
     }
+    /// On a slow connection, playback starts with a version that fits, and Automatic stays within the chosen size.
+    @Test func slowConnectionsStartSmall() async throws {
+        #expect(StreamChoice("auto") == StreamChoice(.automatic)); #expect(StreamChoice("auto@900@720") == StreamChoice(.automatic, speed: 900, limit: 720)); #expect(StreamChoice(StreamChoice(.low, speed: 5, limit: 1080).path) == StreamChoice(.low, speed: 5, limit: 1080))
+        for bad in ["", "auto@", "auto@1", "auto@-1@0", "auto@1@99999999", "auto@1@2@3", "best@1@1"] { #expect(StreamChoice(bad) == nil) }
+        let r = try Rig(); try await r.ready(["longindex.mp4"]); let v = r.lib.videos[0], t = try #require(try await r.letIn().token), at = "/s/\(t)/play/\(v.id)/"
+        func offered(_ c: String) async throws -> [(rate: Int, tall: Int, uri: String)] {
+            let l = String(decoding: try await r.tvLink.data(at + c + "/master.m3u8"), as: UTF8.self).components(separatedBy: "\n")
+            func n(_ s: String, _ k: String) -> Int { s.range(of: k).map { Int(s[$0.upperBound...].prefix { $0.isNumber }) ?? 0 } ?? 0 }
+            return l.indices.filter { l[$0].hasPrefix("#EXT-X-STREAM-INF") }.map { i in (n(l[i], "AVERAGE-BANDWIDTH="), l[i].range(of: "RESOLUTION=").map { n(String(l[i][$0.upperBound...]), "x") } ?? 0, l[i + 1]) }
+        }
+        let all = try await offered("auto"), least = all.map(\.rate).min()!, slow = try await offered("auto@\(least * 7 / 5000)@0"), crawl = try await offered("auto@100@0"), small = try await offered("auto@0@240")
+        #expect(all.count > 1 && Set(slow.map(\.uri)) == Set(all.map(\.uri))); #expect(slow[0].rate == least); #expect(crawl[0].rate == least); #expect(!small.isEmpty && small.allSatisfy { $0.tall <= max(240, all.map(\.tall).min()!) })
+        let noise = try await r.tvLink.data("/s/\(t)/speed/50000"); #expect(noise.count == 50_000); #expect(await fails { _ = try await r.tvLink.data("/s/\(t)/speed/99999999") })
+        // Pieces made in advance are the same ones, in any order and after a jump.
+        let u = try #require(all.last).uri.dropLast(5); for i in [0, 1, 40, 2, 0] { let a = try await r.tvLink.data(at + "auto/\(u)/\(i).m4s"); #expect(a.count > 100) }; await r.done()
+    }
     /// The picture in the library can be picked from any device that has it open.
     @Test func picturesCanBePicked() async throws {
         let r = try Rig(); try await r.ready(["longindex.mp4"]); let id = r.lib.videos[0].id; try await r.lib.makeArtwork(id); let old = r.lib.videos[0], t = try #require(try await r.letIn().token); func near(_ a: Double?, _ b: Double) -> Bool { abs((a ?? -9) - b) < 0.1 }

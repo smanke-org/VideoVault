@@ -24,7 +24,7 @@ struct PlayerView: View {
             if playing.waiting, !playing.paused, playing.problem == nil { ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false) }
             if picking { chooser.transition(.opacity) } else if visible, playing.problem == nil { buttons.transition(.opacity) }
             if let p = playing.problem { VStack(spacing: 16) { Text(p).multilineTextAlignment(.center); HStack { Button("Try Again") { playing.load(at: playing.time) }.buttonStyle(.borderedProminent); Button("Close") { model.closePlayer() }.buttonStyle(.bordered) } }.padding(24).background(.regularMaterial, in: .rect(cornerRadius: 20)).frame(maxWidth: 420).padding() }
-            if let s = playing.said { Text(s).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().frame(maxHeight: .infinity, alignment: .top).padding(.top, 70).transition(.opacity) }
+            if let s = playing.reconnecting ? "Reconnecting to your Mac…" : playing.said { Text(s).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().frame(maxHeight: .infinity, alignment: .top).padding(.top, 70).transition(.opacity) }
             Requests().frame(maxHeight: .infinity, alignment: .top)
         }
         .foregroundStyle(.white).environment(\.colorScheme, .dark).statusBarHidden(!visible).persistentSystemOverlays(visible ? .automatic : .hidden)
@@ -76,7 +76,7 @@ struct PlayerView: View {
         if v.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(v.chapters.enumerated()), id: \.offset) { i, c in Button("\(time(c.start))  \(c.title.isEmpty ? "Chapter \(i + 1)" : c.title)") { jump(c.start) } } } }
         Button { choose() } label: { Image(systemName: "photo").font(.title3).frame(width: 44, height: 40).contentShape(.rect) }.accessibilityLabel("Library Picture")
         menu("ellipsis.circle", "More") {
-            Menu("Quality", systemImage: "gauge.with.dots.needle.50percent") { ForEach(Quality.allCases, id: \.self) { q in choice(q.name, playing.quality == q) { playing.choose(quality: q) } } }
+            Menu("Quality", systemImage: "gauge.with.dots.needle.50percent") { ForEach(Quality.allCases, id: \.self) { q in choice(q == .automatic && playing.quality == q && playing.height > 0 ? "Automatic (now \(playing.height)p)" : q.name, playing.quality == q) { playing.choose(quality: q) } } }
             Menu("Speed", systemImage: "speedometer") { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { r in choice("\(r.formatted())×", playing.player.defaultRate == r) { playing.player.defaultRate = r; if !playing.paused { playing.player.rate = r } } } }
             Menu("Rating", systemImage: "star") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in choice(n == 0 ? "None" : String(repeating: "★", count: n), playing.rating == n) { playing.rate(n) } } }
         }

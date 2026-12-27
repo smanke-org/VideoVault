@@ -75,5 +75,15 @@ public struct RemoteCaption: Codable, Sendable {
     public var image: Int?, frame: [Double]?
     public init(start: Double, end: Double, runs: [Run], align: Int, x: Double?, y: Double?, image: Int?, frame: [Double]?) { self.start = start; self.end = end; self.runs = runs; self.align = align; self.x = x; self.y = y; self.image = image; self.frame = frame }
 }
-public enum Quality: String, Codable, CaseIterable, Sendable { case automatic = "auto", original = "orig", high = "1080", medium = "720", low = "480"
-    public var name: String { switch self { case .automatic: "Automatic"; case .original: "Original"; case .high: "1080p"; case .medium: "720p"; case .low: "480p" } } }
+public enum Quality: String, Codable, CaseIterable, Sendable { case automatic = "auto", original = "orig", high = "1080", medium = "720", low = "480", least = "360"
+    public var name: String { switch self { case .automatic: "Automatic"; case .original: "Original"; case .high: "1080p"; case .medium: "720p"; case .low: "480p"; case .least: "360p" } } }
+/// The part of a video's address that says which versions to offer: the quality, the speed the device measured in kbps, and the tallest picture Automatic may use.
+public struct StreamChoice: Sendable, Equatable {
+    public var quality: Quality, speed: Int?, limit: Int
+    public init(_ q: Quality, speed: Int? = nil, limit: Int = 0) { quality = q; self.speed = speed; self.limit = limit }
+    public init?(_ s: String) {
+        let p = s.split(separator: "@", omittingEmptySubsequences: false); guard let q = Quality(rawValue: String(p[0])), p.count == 1 || p.count == 3 else { return nil }; quality = q; speed = nil; limit = 0
+        if p.count == 3 { guard let a = Int(p[1]), let b = Int(p[2]), (0...100_000_000).contains(a), (0...10_000).contains(b) else { return nil }; speed = a > 0 ? a : nil; limit = b }
+    }
+    public var path: String { speed == nil && limit == 0 ? quality.rawValue : "\(quality.rawValue)@\(speed ?? 0)@\(limit)" }
+}

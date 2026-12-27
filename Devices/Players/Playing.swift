@@ -14,12 +14,17 @@ import SwiftUI
     @Published var rating: Int
     @Published var paused = false
     @Published var waiting = true
+    @Published var reconnecting = false
+    /// How tall the picture is now, for the Quality menu.
+    @Published var height = 0
+    private var lost: Task<Void, Never>?, beat: Timer?, smooth = 0.0, strikes = 0, wants = true, stuck = 0
     private let began = Date(); private var watched = 0.0, last = 0.0, lastReport = Date(), ticks: Any?, watches: [NSKeyValueObservation] = [], ended: NSObjectProtocol?, closed = false, start: Double
 
     init(_ v: RemoteVideo, at: Double, model: LibraryModel) {
         video = v; self.model = model; start = at; rating = v.rating; player.allowsExternalPlayback = false
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
         watches.append(player.observe(\.timeControlStatus) { [weak self] p, _ in let s = p.timeControlStatus; Task { @MainActor in self?.paused = s == .paused; self?.waiting = s == .waitingToPlayAtSpecifiedRate; if s == .paused { self?.report() } } })
+        beat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
         if let q = Debug.env("VV_QUALITY").flatMap(Quality.init(rawValue:)) { quality = q }
         if let i = v.subtitles.firstIndex(where: \.forced) { choose(subtitle: i) }
     }
@@ -40,7 +45,7 @@ import SwiftUI
     #endif
     func load(at t: Double, play: Bool = true) {
         guard let model, !closed else { return }
-        let i = AVPlayerItem(url: model.url(video, quality)); i.preferredForwardBufferDuration = 12
+        let i = AVPlayerItem(url: model.url(video, quality)); i.preferredForwardBufferDuration = model.isSlow ? 60 : 12; i.startsOnFirstEligibleVariant = true; wants = play; stuck = 0
         if !video.chapters.isEmpty {
             let marks = video.chapters.enumerated().map { n, c in let m = AVMutableMetadataItem(); m.identifier = .commonIdentifierTitle; m.value = (c.title.isEmpty ? "Chapter \(n + 1)" : c.title) as NSString; m.extendedLanguageTag = "und"
                 let e = n + 1 < video.chapters.count ? video.chapters[n + 1].start : video.duration; return AVTimedMetadataGroup(items: [m], timeRange: CMTimeRange(start: CMTime(seconds: c.start, preferredTimescale: 600), end: CMTime(seconds: e, preferredTimescale: 600))) }
@@ -49,20 +54,40 @@ import SwiftUI
             #endif
         }
         problem = nil; last = t; player.replaceCurrentItem(with: i)
-        watches.append(i.observe(\.status) { [weak self] i, _ in let e = i.status == .failed ? i.error : nil; Task { @MainActor in if let e { self?.problem = "This video stopped playing: \(e.localizedDescription)"; Debug.log("FAILED \(e)") } } })
+        watches.append(i.observe(\.status) { [weak self] i, _ in let e = i.status == .failed ? i.error : nil; Task { @MainActor in if let e { Debug.log("ERROR \(e)"); if self?.player.currentItem === i { self?.recover(e.localizedDescription) } } } })
         if let ended { NotificationCenter.default.removeObserver(ended) }
         ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: i, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finish() } }
         if t > 1 { player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }; time = t; if play { player.play() }; loadSounds(i)
         if let n = Debug.env("VV_PLAY"), n == "1" || n == "stay" { Task { await measure() } }
     }
+    /// The way to the Mac broke, or this video did. Tries again for as long as the Mac keeps the library open for a silent device.
+    private func recover(_ why: String) {
+        guard lost == nil, !closed, problem == nil else { return }; reconnecting = true; let at = time, play = wants; strikes += 1; Debug.log("LOST at \(Int(at))")
+        guard strikes < 4 else { reconnecting = false; problem = "This video stopped playing: \(why)"; return }
+        lost = Task { [weak self] in
+            let began = Date(); defer { self?.lost = nil; self?.reconnecting = false }
+            while -began.timeIntervalSinceNow < 140, let m = self?.model, self?.closed == false {
+                if await m.restore() { guard self?.closed == false else { return }; self?.load(at: at, play: play); Debug.log("BACK"); return }
+                try? await Task.sleep(for: .seconds(2))
+            }
+            if self?.closed == false { self?.problem = "Your Mac can't be reached. Check this device's connection, and that the Mac is awake." }
+        }
+    }
+    /// Once a second, playing or not.
+    private func check() {
+        guard !closed, let i = player.currentItem else { return }
+        let h = Int(i.presentationSize.height); if h != height { height = h }
+        if player.timeControlStatus == .playing { stuck = 0 } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate, model?.isCutOff == true { stuck += 1; if stuck > 7 { stuck = 0; recover("The connection to your Mac was lost.") } }
+        if player.timeControlStatus != .waitingToPlayAtSpecifiedRate, lost == nil { wants = player.timeControlStatus == .playing }
+    }
     private func tick(_ t: Double) {
-        guard t.isFinite, !closed else { return }; time = t; let d = t - last; last = t; if d > 0, d < 1 { watched += d }
+        guard t.isFinite, !closed else { return }; time = t; let d = t - last; last = t; if d > 0, d < 1 { watched += d; if strikes > 0 { smooth += d; if smooth > 10 { strikes = 0; smooth = 0 } } }
         if -lastReport.timeIntervalSinceNow > 30 { report() }
         if subtitle != nil { let near = captions.filter { $0.image != nil && $0.end > t && $0.start < t + 20 }; for c in near.prefix(4) { fetch(c.image!) }; if images.count > 40 { images = images.filter { k, _ in near.contains { $0.image == k } } } }
     }
     private func report() { guard watched > 0 else { return }; lastReport = Date(); model?.report(PlayReport(video: video.id, play: id, started: began, seconds: watched, position: time)) }
     private func finish() { time = video.duration; report(); model?.closePlayer() }
-    func close() { guard !closed else { return }; player.pause(); report(); closed = true; if let ticks { player.removeTimeObserver(ticks) }; if let ended { NotificationCenter.default.removeObserver(ended) }; watches = []; player.replaceCurrentItem(with: nil) }
+    func close() { guard !closed else { return }; player.pause(); report(); closed = true; beat?.invalidate(); lost?.cancel(); if let ticks { player.removeTimeObserver(ticks) }; if let ended { NotificationCenter.default.removeObserver(ended) }; watches = []; player.replaceCurrentItem(with: nil) }
 
     func choose(quality q: Quality) { guard q != quality else { return }; quality = q; load(at: time) }
 
@@ -104,7 +129,7 @@ import SwiftUI
         func line() -> String { let e = item?.accessLog()?.events ?? []; return "t=\(n(player.currentTime().seconds)) size \(n(Double(item?.presentationSize.width ?? 0)))x\(n(Double(item?.presentationSize.height ?? 0))) Mbps \(n((e.last?.indicatedBitrate ?? 0) / 1e6)) net \(n((e.last?.observedBitrate ?? 0) / 1e6)) stalls \(e.reduce(0) { $0 + max(0, $1.numberOfStalls) }) dropped \(e.reduce(0) { $0 + max(0, $1.numberOfDroppedVideoFrames) }) uri \(e.last?.uri?.split(separator: "/").last ?? "")" }
         for _ in 0..<4 { try? await Task.sleep(for: .seconds(4)); Debug.log("PLAY " + line()) }
         for x in [0.7, 0.2, 0.5] { let to = video.duration * x; await player.seek(to: CMTime(seconds: to, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero); Debug.log(String(format: "JUMP %.2f", await moving(to))) }
-        try? await Task.sleep(for: .seconds(3)); Debug.log("END " + line() + " problem \(problem ?? "none") errors \(item?.errorLog()?.events.map { "\($0.errorStatusCode)" } ?? [])"); if Debug.env("VV_PLAY") == "stay" { return }; model?.closePlayer(); Debug.log("DONE")
+        try? await Task.sleep(for: .seconds(3)); Debug.log("END " + line() + " problem \(problem ?? "none") errors \(item?.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorComment ?? "") \($0.uri?.suffix(12) ?? "")" } ?? [])"); if Debug.env("VV_PLAY") == "stay" { return }; model?.closePlayer(); Debug.log("DONE")
     }
 }
 
