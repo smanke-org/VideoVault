@@ -1,0 +1,19 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let brew = "/opt/homebrew/opt"
+let package = Package(
+    name: "VideoVault",
+    platforms: [.macOS("27.0")],
+    targets: [
+        // Reads any container and copies its tracks untouched; also Argon2id from OpenSSL.
+        .target(name: "CMedia",
+                cSettings: [.unsafeFlags(["-I\(brew)/ffmpeg/include", "-I\(brew)/openssl@3/include"])],
+                linkerSettings: [.unsafeFlags(["-L\(brew)/ffmpeg/lib", "-L\(brew)/openssl@3/lib"]),
+                                 .linkedLibrary("avformat"), .linkedLibrary("avcodec"), .linkedLibrary("avutil"), .linkedLibrary("crypto")]),
+        // The library itself: encryption, passwords, catalog, locations, import. No UI.
+        .target(name: "VaultCore", dependencies: ["CMedia"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .executableTarget(name: "VideoVault", dependencies: ["VaultCore"], swiftSettings: [.defaultIsolation(MainActor.self), .swiftLanguageMode(.v5)]),
+        .testTarget(name: "VaultCoreTests", dependencies: ["VaultCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
+    ]
+)

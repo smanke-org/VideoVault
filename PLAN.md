@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md). No product code exists yet.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, is built.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -54,7 +54,7 @@ One random library key protects everything. It is never stored unprotected. Sepa
 3. Touch ID on the host Mac
 4. Each paired device, released by Face ID, Touch ID, or Optic ID
 
-Changing a password or removing a device replaces one locked copy, and videos are never re-encrypted. Players receive decrypted video over the encrypted connection and never hold a library or video key. An approved device can unlock the host remotely, so a locked host does not block streaming.
+Changing a password or removing a device replaces one locked copy, and videos are never re-encrypted. The emergency words replace the library key itself. A library file copied before a change still opens with the password it was made with. Players receive decrypted video over the encrypted connection and never hold a library or video key. An approved device can unlock the host remotely, so a locked host does not block streaming.
 
 ### Emergency password
 
@@ -90,22 +90,19 @@ Changing a password or removing a device replaces one locked copy, and videos ar
 
 1. Drop files or folders on the Mac app.
 2. Check for duplicates and inspect the video, audio, and subtitle tracks.
-3. Repackage or convert, encrypting as it goes.
-4. Read back and verify the encrypted copy.
+3. Copy every track untouched into the encrypted library.
+4. Read the encrypted copy back from the disk and compare every track with the original.
 5. Make the thumbnail and clip.
    Large imports can be paused and resumed, and check free space first.
 6. Report "Imported and verified". What happens to the original is up to the user.
 
 | Content | Handling |
 |---|---|
-| H.264, HEVC | Copied without quality loss, from MKV or any other container |
-| AV1, VP9 | Copied where every device can play it, otherwise converted to HEVC |
-| Older formats (WMV, DivX, MPEG-2) | Converted |
+| All video, including AV1, VP9, WMV, DivX, MPEG-2 and ProRes | Stored untouched, from MKV or any other container. Whatever a device can't play is converted live while it plays, so nothing is lost at import |
 | All audio, including DTS and TrueHD | Copied untouched. See Audio below |
 | HDR10, HLG | Kept |
 | Dolby Vision | Kept where supported. Blu-ray versions are converted or fall back to HDR10 |
-| Text subtitles | Converted |
-| Image and styled subtitles | Drawn by the app over the video |
+| Subtitles, their fonts, and chapters | Stored untouched. Text is shown by the player; image and styled ones are drawn by the app over the video |
 
 ### Audio
 
@@ -154,7 +151,11 @@ Multiple audio tracks, subtitle tracks, and chapters are kept. DRM-protected fil
 
 ## 9. Deliberately left out
 
-Cloud sync, analytics, online movie lookups, automatic updates, HabitLens reporting, ToolHUD menus, the agent command line, export, downloads, and AirPlay video (each device plays directly instead).
+Cloud sync, analytics, online movie lookups, HabitLens reporting, export, downloads, and AirPlay video (each device plays directly instead).
+
+The app has the usual features of the other apps: updates, About, What's New, Help, Settings, appearance, Dock and menu bar choices, open at login, ask before quitting, and a place in ToolHUD's menu. Two are left out on purpose, because they would move information out of the vault: settings sync through iCloud, and the command line for agents. Menus, logs and preferences never name a video or a location.
+
+The repository is private, so updates are fetched through GitHub's `gh` tool, which has to be signed in on that Mac.
 
 ## 10. Build order
 

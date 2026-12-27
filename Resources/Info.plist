@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>VideoVault</string>
+	<key>CFBundleExecutable</key>
+	<string>VideoVault</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.smanke.VideoVault</string>
+	<key>CFBundleName</key>
+	<string>VideoVault</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.1.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>27.0</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>VideoVault imports the videos you choose here.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>VideoVault imports the videos you choose here, or keeps encrypted ones here.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>VideoVault imports the videos you choose here.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlocks your video library.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Steve Manke. All rights reserved.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>VideoVault imports videos from this network drive and keeps encrypted ones on it.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>VideoVault imports videos from this drive and keeps encrypted ones on it.</string>
+</dict>
+</plist>
