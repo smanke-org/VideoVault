@@ -18,8 +18,12 @@ public protocol PhoneKeys: Sendable {
 public enum PhoneLink {
     /// The number the Mac shows while it waits for a yes.
     public static func check(_ c: HostCode, me: LinkIdentity, keys: PhoneKeys) -> String { LinkProof.check(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock) }
-    public static func pair(_ c: HostCode, me: LinkIdentity, name: String, keys: PhoneKeys) async throws -> Paired {
+    public static func pair(_ c: HostCode, me: LinkIdentity, name: String, keys: PhoneKeys, patience: Int = 30) async throws -> Paired {
         let l = HostLink(me: me, host: c.id, port: c.port, hosts: c.hosts)
+        // The first connection fails at once while iOS is still asking about the local network, so keep trying while that's answered.
+        for left in (0..<patience).reversed() {
+            do { try await l.connect().c.cancel(); break } catch LinkError.unreachable { if left == 0 { throw LinkError.failed("The Mac can't be reached. In the iPhone's Settings › Apps › VideoVault, turn on Local Network. Also check that VideoVault is open on the Mac and that both are on the same network, then scan a new code.") }; try await Task.sleep(for: .seconds(1)) }
+        }
         let h: Hello = try await l.call("/pair/phone", PhonePairing(name: name, approve: keys.approve, unlock: keys.unlock, proof: LinkProof.phone(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock)))
         await l.learn(h.hosts); return Paired(host: c.id, port: c.port, hosts: await l.hosts)
     }

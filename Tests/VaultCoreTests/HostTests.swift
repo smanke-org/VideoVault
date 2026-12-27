@@ -107,6 +107,16 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(await fails { let u: UnlockResult = try await fake.call("/unlock/result/\(ft.id)"); if u.token == nil { throw LinkError.locked } })
         await r.done()
     }
+    /// The first connections fail while iOS asks about the local network.
+    @Test func pairingWaitsForTheNetwork() async throws {
+        let r = try Rig(); try await r.ready(); try r.host.startPairing(); var c = try #require(r.host.code); c.hosts = ["127.0.0.1"]; let to = c.port; c.port = 8797; let code = c, me = try LinkIdentity(.init()), keys = SoftKeys()
+        #expect(await fails { _ = try await PhoneLink.pair(code, me: me, name: "Late", keys: keys, patience: 1) })
+        async let p = PhoneLink.pair(code, me: me, name: "Late", keys: keys); try await Task.sleep(for: .seconds(2)); #expect(r.host.newPhone == nil)
+        // The way to the Mac opens only now.
+        @Sendable func pipe(_ a: NWConnection, _ b: NWConnection) { a.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { d, _, end, e in if let d { b.send(content: d, completion: .contentProcessed { _ in }) }; if end || e != nil { b.cancel() } else { pipe(a, b) } } }
+        let l = try NWListener(using: .tcp, on: 8797); l.newConnectionHandler = { a in let b = NWConnection(host: "127.0.0.1", port: .init(rawValue: to)!, using: .tcp); a.start(queue: .global()); b.start(queue: .global()); pipe(a, b); pipe(b, a) }; l.start(queue: .global())
+        #expect(await until(8) { r.host.newPhone != nil }); r.host.answerPhone(true); _ = try await p; #expect(r.lib.devices.contains { $0.id == me.id }); l.cancel(); await r.done()
+    }
     @Test func strangersCantCrashOrLinger() async throws {
         let r = try Rig(); try await r.ready(); let stranger = try LinkIdentity(.init()); #expect(await fails { _ = try await HostLink(me: stranger, host: r.lib.hostIdentity()!.id, port: r.host.port, hosts: ["127.0.0.1"]).data("/hello") })
         try r.host.startPairing(); let c = try #require(r.host.code), l = HostLink(me: stranger, host: c.id, port: c.port, hosts: ["127.0.0.1"])
