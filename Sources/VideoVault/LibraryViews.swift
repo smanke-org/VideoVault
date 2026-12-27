@@ -19,7 +19,7 @@ struct RootView: View {
                 }
             }
         }
-        .frame(minWidth: 640, minHeight: 420)
+        .frame(minWidth: model.player == nil ? 640 : 576, minHeight: model.player == nil ? 420 : 324)
         .alert("VideoVault", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) { Button("OK") {} } message: { Text(model.problem ?? "") }
     }
 }

@@ -3,7 +3,7 @@ import VaultCore
 
 final class MainWindow {
     static let shared = MainWindow(); private(set) var window: NSWindow?
-    private static let name = "VideoVaultMain", least = NSSize(width: 640, height: 420), leastPlaying = NSSize(width: 480, height: 270)
+    private static let name = "VideoVaultMain", least = NSSize(width: 640, height: 420), leastPlaying = NSSize(width: 576, height: 324)
     /// Where the library window was before a video changed its size.
     private var library: NSRect?, exit: Any?
     /// Only the picture while playing: no toolbar or title, and the window at the video's own size. The library gets its size back.

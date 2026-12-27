@@ -216,3 +216,9 @@ Video files are only parsed by `VideoVaultReader`, a separate process inside the
 - A hijacked reader could still see the one video it's reading, and return wrong pictures or a wrong copy of it. It can't reach other videos, the catalog, passwords or keys.
 - `Tools/fuzz-reader.sh` plays a hostile reader against the app's side. The tests ask a real reader to break out.
 - Measured on an M-series Mac with a 4K HDR film: same pixels, 172 pictures a second instead of 177, imports at 1.27 GB/s instead of 1.4, about 25 ms to start.
+
+## Next update
+
+Asked for by the user, not built yet:
+
+- While a video plays, right-click it and choose an option that makes the current picture its picture in the library. On touch devices it's a long press, which needs the phase 4 player first.
