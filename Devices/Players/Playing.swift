@@ -2,9 +2,9 @@ import AVKit
 import CoreMedia
 import SwiftUI
 
-/// One sitting with a video on this Apple TV.
+/// One sitting with a video on this device.
 @MainActor final class Playing: ObservableObject, Identifiable {
-    let video: RemoteVideo, player = AVPlayer(), id = UUID(); private weak var model: TVModel?
+    let video: RemoteVideo, player = AVPlayer(), id = UUID(); private weak var model: LibraryModel?
     @Published var captions: [RemoteCaption] = []
     @Published var images: [Int: UIImage] = [:]
     @Published var time = 0.0
@@ -12,15 +12,18 @@ import SwiftUI
     @Published var quality = Quality.automatic
     @Published var problem: String?
     @Published var rating: Int
+    @Published var paused = false
+    @Published var waiting = true
     private let began = Date(); private var watched = 0.0, last = 0.0, lastReport = Date(), ticks: Any?, watches: [NSKeyValueObservation] = [], ended: NSObjectProtocol?, closed = false, start: Double
 
-    init(_ v: RemoteVideo, at: Double, model: TVModel) {
+    init(_ v: RemoteVideo, at: Double, model: LibraryModel) {
         video = v; self.model = model; start = at; rating = v.rating; player.allowsExternalPlayback = false
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
-        watches.append(player.observe(\.timeControlStatus) { [weak self] p, _ in let s = p.timeControlStatus; Task { @MainActor in if s == .paused { self?.report() } } })
+        watches.append(player.observe(\.timeControlStatus) { [weak self] p, _ in let s = p.timeControlStatus; Task { @MainActor in self?.paused = s == .paused; self?.waiting = s == .waitingToPlayAtSpecifiedRate; if s == .paused { self?.report() } } })
         if let q = Debug.env("VV_QUALITY").flatMap(Quality.init(rawValue:)) { quality = q }
         if let i = v.subtitles.firstIndex(where: \.forced) { choose(subtitle: i) }
     }
+    #if os(tvOS)
     /// The TV has to be in the right mode before an HDR stream loads, or the player settles for standard range.
     func begin(_ window: UIWindow?) async {
         if let m = window?.avDisplayManager, m.isDisplayCriteriaMatchingEnabled, video.fps > 0 {
@@ -32,20 +35,25 @@ import SwiftUI
         } else { Debug.log("DISPLAY matching off or no rate, eligible \(AVPlayer.eligibleForHDRPlayback)") }
         load(at: start)
     }
-    func load(at t: Double) {
+    #else
+    func begin() { if player.currentItem == nil { load(at: start) } }
+    #endif
+    func load(at t: Double, play: Bool = true) {
         guard let model, !closed else { return }
         let i = AVPlayerItem(url: model.url(video, quality)); i.preferredForwardBufferDuration = 12
         if !video.chapters.isEmpty {
             let marks = video.chapters.enumerated().map { n, c in let m = AVMutableMetadataItem(); m.identifier = .commonIdentifierTitle; m.value = (c.title.isEmpty ? "Chapter \(n + 1)" : c.title) as NSString; m.extendedLanguageTag = "und"
                 let e = n + 1 < video.chapters.count ? video.chapters[n + 1].start : video.duration; return AVTimedMetadataGroup(items: [m], timeRange: CMTimeRange(start: CMTime(seconds: c.start, preferredTimescale: 600), end: CMTime(seconds: e, preferredTimescale: 600))) }
+            #if os(tvOS)
             i.navigationMarkerGroups = [AVNavigationMarkersGroup(title: nil, timedNavigationMarkers: marks)]
+            #endif
         }
         problem = nil; last = t; player.replaceCurrentItem(with: i)
         watches.append(i.observe(\.status) { [weak self] i, _ in let e = i.status == .failed ? i.error : nil; Task { @MainActor in if let e { self?.problem = "This video stopped playing: \(e.localizedDescription)"; Debug.log("FAILED \(e)") } } })
         if let ended { NotificationCenter.default.removeObserver(ended) }
         ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: i, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finish() } }
-        if t > 1 { player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }; player.play()
-        if Debug.env("VV_PLAY") != nil { Task { await measure() } }
+        if t > 1 { player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }; time = t; if play { player.play() }; loadSounds(i)
+        if let n = Debug.env("VV_PLAY"), n == "1" || n == "stay" { Task { await measure() } }
     }
     private func tick(_ t: Double) {
         guard t.isFinite, !closed else { return }; time = t; let d = t - last; last = t; if d > 0, d < 1 { watched += d }
@@ -57,6 +65,26 @@ import SwiftUI
     func close() { guard !closed else { return }; player.pause(); report(); closed = true; if let ticks { player.removeTimeObserver(ticks) }; if let ended { NotificationCenter.default.removeObserver(ended) }; watches = []; player.replaceCurrentItem(with: nil) }
 
     func choose(quality q: Quality) { guard q != quality else { return }; quality = q; load(at: time) }
+
+    // MARK: Sound tracks
+
+    @Published var sounds: [String] = []
+    @Published var sound = 0
+    private var group: AVMediaSelectionGroup?
+    private func loadSounds(_ i: AVPlayerItem) {
+        #if !os(tvOS)
+        Task { guard let g = try? await i.asset.loadMediaSelectionGroup(for: .audible), i === player.currentItem else { return }; let before = sounds.isEmpty ? nil : sound; group = g; sounds = g.options.map(\.displayName)
+            if let b = before, g.options.indices.contains(b) { i.select(g.options[b], in: g) } else if let o = i.currentMediaSelection.selectedMediaOption(in: g), let n = g.options.firstIndex(of: o) { sound = n } }
+        #endif
+    }
+    func choose(sound n: Int) { guard let g = group, g.options.indices.contains(n) else { return }; sound = n; player.currentItem?.select(g.options[n], in: g) }
+
+    // MARK: The library picture
+
+    /// What just happened, shown for a moment.
+    @Published var said: String?
+    func pick(clip: Bool) { let t = player.currentTime().seconds; guard let model, t.isFinite else { return }; said = "Saving…"; Task { let s = await model.pick(video, at: max(0, t), clip: clip); said = s; Debug.log("PICKED \(s)"); try? await Task.sleep(for: .seconds(2.5)); if said == s { said = nil } } }
+
     func choose(subtitle n: Int?) {
         subtitle = n; captions = []; images = [:]; guard let n, let model, let link = model.link else { return }
         Task { do { let c: [RemoteCaption] = try await link.call(model.path("captions/\(video.id)/\(n)")); if subtitle == n { captions = c; Debug.log("CAPTIONS \(c.count)") } } catch { if subtitle == n { subtitle = nil } } }
@@ -66,7 +94,7 @@ import SwiftUI
         guard images[k] == nil, !fetching.contains(k), let n = subtitle, let model, let link = model.link else { return }; fetching.insert(k)
         Task { defer { fetching.remove(k) }; if let d = try? await link.data(model.path("captions/\(video.id)/\(n)/\(k)")), subtitle == n { images[k] = UIImage(data: d) } }
     }
-    func rate(_ n: Int) { rating = n; model?.rate(video, n) }
+    func rate(_ n: Int) { Debug.log("RATED \(n)"); rating = n; model?.rate(video, n) }
 
     /// Test builds only: plays, jumps, and prints how it went.
     private func measure() async {
@@ -78,27 +106,6 @@ import SwiftUI
         for x in [0.7, 0.2, 0.5] { let to = video.duration * x; await player.seek(to: CMTime(seconds: to, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero); Debug.log(String(format: "JUMP %.2f", await moving(to))) }
         try? await Task.sleep(for: .seconds(3)); Debug.log("END " + line() + " problem \(problem ?? "none") errors \(item?.errorLog()?.events.map { "\($0.errorStatusCode)" } ?? [])"); if Debug.env("VV_PLAY") == "stay" { return }; model?.closePlayer(); Debug.log("DONE")
     }
-}
-
-struct PlayerScreen: UIViewControllerRepresentable {
-    @ObservedObject var playing: Playing
-    final class Delegate: NSObject, AVPlayerViewControllerDelegate { var begun = false }
-    func makeCoordinator() -> Delegate { Delegate() }
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let c = AVPlayerViewController(); c.player = playing.player; c.allowsPictureInPicturePlayback = false; c.appliesPreferredDisplayCriteriaAutomatically = false; c.delegate = context.coordinator
-        let h = UIHostingController(rootView: CaptionLayer(playing: playing)); h.view.backgroundColor = .clear; h.view.isUserInteractionEnabled = false; c.addChild(h)
-        if let o = c.contentOverlayView { h.view.frame = o.bounds; h.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]; o.addSubview(h.view) }; h.didMove(toParent: c); return c
-    }
-    func updateUIViewController(_ c: AVPlayerViewController, context: Context) {
-        let p = playing; if !context.coordinator.begun { context.coordinator.begun = true; Task { await p.begin(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first) } }
-        func pick(_ t: String, _ on: Bool, _ f: @escaping () -> Void) -> UIAction { UIAction(title: t, state: on ? .on : .off) { _ in f() } }
-        var m: [UIMenuElement] = []
-        if !p.video.subtitles.isEmpty { m.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), options: .singleSelection, children: [pick("Off", p.subtitle == nil) { p.choose(subtitle: nil) }] + p.video.subtitles.enumerated().map { i, s in pick(s.name + (s.forced ? " (forced)" : ""), p.subtitle == i) { p.choose(subtitle: i) } })) }
-        m.append(UIMenu(title: "Quality", image: UIImage(systemName: "gauge.with.dots.needle.50percent"), options: .singleSelection, children: Quality.allCases.map { q in pick(q.name, p.quality == q) { p.choose(quality: q) } }))
-        m.append(UIMenu(title: "Rating", image: UIImage(systemName: p.rating > 0 ? "star.fill" : "star"), options: .singleSelection, children: [5, 4, 3, 2, 1, 0].map { n in pick(n == 0 ? "None" : String(repeating: "★", count: n), p.rating == n) { p.rate(n) } }))
-        c.transportBarCustomMenuItems = m
-    }
-    static func dismantleUIViewController(_ c: AVPlayerViewController, coordinator: Delegate) { c.view.window?.avDisplayManager.preferredDisplayCriteria = nil; UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first?.avDisplayManager.preferredDisplayCriteria = nil; c.player = nil }
 }
 
 struct CaptionLayer: View {
@@ -114,8 +121,13 @@ struct CaptionLayer: View {
             ForEach(Array(text.filter { $0.x != nil }.enumerated()), id: \.offset) { _, c in styled(c, r).fixedSize().position(x: r.minX + r.width * c.x!, y: r.minY + r.height * (c.y ?? 0.9)) }
         }.ignoresSafeArea()
     }
+    #if os(tvOS)
+    private static func size(_ h: Double) -> Double { max(24, h * 0.046) }
+    #else
+    private static func size(_ h: Double) -> Double { max(13, h * 0.055) }
+    #endif
     private func styled(_ c: RemoteCaption, _ r: CGRect) -> some View {
         c.runs.reduce(Text("")) { a, n in var t = Text(n.text); if n.bold { t = t.bold() }; if n.italic { t = t.italic() }; if n.underline { t = t.underline() }; return Text("\(a)\(t)") }
-            .font(.system(size: max(24, r.height * 0.046), weight: .medium)).foregroundStyle(.white).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 4).background(.black.opacity(0.55), in: .rect(cornerRadius: 8))
+            .font(.system(size: Self.size(r.height), weight: .medium)).foregroundStyle(.white).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 4).background(.black.opacity(0.55), in: .rect(cornerRadius: 8))
     }
 }

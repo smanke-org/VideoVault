@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and a real iPhone still has to be tried.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and an iPhone is paired. Phase 4, the iPhone and iPad player, is built.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -72,7 +72,7 @@ Files used while the library is locked (paired devices, the host's own key, Touc
 | Device | Unlock | Fallback |
 |---|---|---|
 | Mac | Touch ID | Everyday password |
-| iPhone, iPad | Face ID or Touch ID | Everyday password |
+| iPhone, iPad | Face ID or Touch ID | None: pair it again from the Mac |
 | Vision Pro | Optic ID | Everyday password |
 | Apple TV | Approve on iPhone with Face ID | PIN, with limited attempts |
 
@@ -185,6 +185,13 @@ The repository is private, so updates are fetched through GitHub's `gh` tool, wh
 - The TV gets a random pass that ends when it leaves, goes quiet, or the Mac sleeps.
 - Video goes out as short pieces made in memory. The TV app covers its screen before the system saves a picture of it.
 
+**How phase 4 is built**
+
+- The iPhone and iPad share the Apple TV's code for the connection, the library and playback (`Devices/Players`). Only the screens differ.
+- Opening the library uses the same signed request that opens it for a TV, so it works while the Mac is locked. A short absence pauses the video; after a minute the app locks.
+- The player is VideoVault's own. No AirPlay, no picture in picture, and nothing on the lock screen, since those would show titles or video outside the app.
+- Every player can change a video's library picture or where its clip starts.
+
 The security design gets a separate review after phase 1, before real videos go in.
 
 ## 11. Main risks
@@ -216,9 +223,3 @@ Video files are only parsed by `VideoVaultReader`, a separate process inside the
 - A hijacked reader could still see the one video it's reading, and return wrong pictures or a wrong copy of it. It can't reach other videos, the catalog, passwords or keys.
 - `Tools/fuzz-reader.sh` plays a hostile reader against the app's side. The tests ask a real reader to break out.
 - Measured on an M-series Mac with a 4K HDR film: same pixels, 172 pictures a second instead of 177, imports at 1.27 GB/s instead of 1.4, about 25 ms to start.
-
-## Next update
-
-Asked for by the user, not built yet:
-
-- While a video plays, right-click it and choose an option that makes the current picture its picture in the library. On touch devices it's a long press, which needs the phase 4 player first.

@@ -22,7 +22,7 @@ struct PlayerView: View {
                 if player.isWaiting, player.problem == nil { ProgressView().controlSize(.large).tint(.white) }
                 if let p = player.problem { VStack(spacing: 12) { Label(p, systemImage: "exclamationmark.triangle.fill"); Button("Close") { model.closePlayer() } }.padding(20).glassEffect(in: .rect(cornerRadius: 16)) }
             }
-            .contentShape(.rect).onTapGesture(count: 2) { fullScreen() }.onTapGesture { player.toggle() }
+            .contentShape(.rect).onTapGesture(count: 2) { fullScreen() }.onTapGesture { player.toggle() }.contextMenu { moments; Divider(); Button("Close Video") { model.closePlayer() } }
             .overlay(alignment: .top) { if visible { top } }
             .overlay(alignment: .bottom) { if visible { bar } }
             .onContinuousHover { if case .active = $0 { lastMove = Date(); controls = true } }
@@ -65,9 +65,10 @@ struct PlayerView: View {
         if player.video.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(player.video.chapters.enumerated()), id: \.offset) { i, c in choice("\(clock(c.start))  \(c.title.isEmpty ? "Chapter \(i + 1)" : c.title)", player.time >= c.start && player.time < c.end) { player.seek(to: c.start) } } } }
         menu("ellipsis.circle", "More") {
             Picker("Speed", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { Text("\($0.formatted())×").tag($0) } }.pickerStyle(.menu)
-            Divider(); Button("Use This Picture as Thumbnail") { model.useMoment(clip: false) }; Button("Start Clip Here") { model.useMoment(clip: true) }
+            Divider(); moments
         }
     }
+    @ViewBuilder private var moments: some View { Button("Use This Picture in the Library", systemImage: "photo") { model.useMoment(clip: false) }; Button("Start the Library Clip Here", systemImage: "film") { model.useMoment(clip: true) } }
     private func menu(_ symbol: String, _ name: String, @ViewBuilder _ c: () -> some View) -> some View { Menu(content: c) { Image(systemName: symbol) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(name).accessibilityLabel(name) }
     private func choice(_ t: String, _ on: Bool, _ f: @escaping () -> Void) -> some View { Toggle(t, isOn: Binding(get: { on }, set: { _ in f() })) }
     private func name(_ t: Track, _ i: Int) -> String {

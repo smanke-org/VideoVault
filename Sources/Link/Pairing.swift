@@ -27,6 +27,13 @@ public enum PhoneLink {
         let h: Hello = try await l.call("/pair/phone", PhonePairing(name: name, approve: keys.approve, unlock: keys.unlock, proof: LinkProof.phone(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock)))
         await l.learn(h.hosts); return Paired(host: c.id, port: c.port, hosts: await l.hosts)
     }
+    /// Opens the library for this device itself. `confirm` asks for Face ID and gives back keys that work.
+    public static func open(_ l: HostLink, confirm: () async throws -> PhoneKeys) async throws -> String {
+        let k = try await confirm(), t: UnlockTicket = try await l.call("/unlock/ask"), w: Waiting = try await l.call("/waiting")
+        guard let a = w.asks.first(where: { $0.id == t.id }) else { throw LinkError.refused("That request has ended. Try again.") }
+        try await answer(a, allow: true, w, l, keys: k); let r: UnlockResult = try await l.call("/unlock/result/\(t.id)")
+        guard let x = r.token else { throw LinkError.refused("The Mac didn't open the library. Try again.") }; return x
+    }
     public static func add(_ tv: TVCode, _ l: HostLink, keys: PhoneKeys) async throws { try await l.send("/pair/tv", TVPairing(code: tv, signature: keys.sign(LinkProof.adding(host: l.host, tv: tv)))) }
     public static func answer(_ a: Waiting.Ask, allow: Bool, _ w: Waiting, _ l: HostLink, keys: PhoneKeys) async throws {
         var wrap: Data?

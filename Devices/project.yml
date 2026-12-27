@@ -5,12 +5,12 @@ targets:
   VideoVaultTV:
     type: application
     platform: tvOS
-    sources: [TV, Shared, ../Sources/Link]
+    sources: [TV, Players, Shared, ../Sources/Link]
     settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.smanke.VideoVault.tv, ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"}}
     info: {path: gen/tv.plist, properties: {CFBundleDisplayName: VideoVault, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), UILaunchScreen: {}, UIUserInterfaceStyle: Automatic, NSLocalNetworkUsageDescription: Connects to VideoVault on your Mac., NSBonjourServices: [_vvlink._tcp], NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}}
   VideoVaultPhone:
     type: application
     platform: iOS
-    sources: [Phone, Shared, ../Sources/Link]
+    sources: [Phone, Players, Shared, ../Sources/Link]
     settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.smanke.VideoVault.phone, TARGETED_DEVICE_FAMILY: "1,2", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon}}
     info: {path: gen/phone.plist, properties: {CFBundleDisplayName: VideoVault, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), UILaunchScreen: {}, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown], NSLocalNetworkUsageDescription: Connects to VideoVault on your Mac., NSCameraUsageDescription: Scans pairing codes., NSFaceIDUsageDescription: Confirms it's you before letting an Apple TV in., NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}}

@@ -158,10 +158,10 @@ import UniformTypeIdentifiers
     private func hello() -> Hello { Hello(state: library.state == .open ? "open" : library.state == .locked ? "locked" : "unavailable", hosts: Self.addresses(extraAddress)) }
     private func waiting(_ d: Device) -> Waiting {
         let f = library.state == .locked ? library.readDeviceFile() : nil
-        return Waiting(library: f?.library, ephemeral: f?.slots.first { $0.device == d.id }?.ephemeral, asks: asks.values.filter { $0.answer == nil }.map(\.ask).sorted { $0.at < $1.at })
+        return Waiting(library: f?.library, ephemeral: f?.slots.first { $0.device == d.id }?.ephemeral, asks: asks.values.filter { a in a.answer == nil && (a.ask.device == d.id || device(a.ask.device)?.kind == .tv) }.map(\.ask).sorted { $0.at < $1.at })
     }
     private func approve(_ d: Device, _ a: Approval) async throws {
-        guard let me, let ask = asks[a.id], ask.answer == nil else { throw LinkError.refused("That request has ended. Ask again on the Apple TV.") }
+        guard let me, let ask = asks[a.id], ask.answer == nil else { throw LinkError.refused("That request has ended. Ask again.") }
         guard let pk = d.approve, let k = try? P256.Signing.PublicKey(x963Representation: pk), let s = try? P256.Signing.ECDSASignature(derRepresentation: a.signature), k.isValidSignature(s, for: LinkProof.approval(host: me.id, tv: ask.ask.device, request: a.id, allow: a.allow)) else { throw LinkError.refused("The Mac didn't accept that approval.") }
         guard a.allow else { asks[a.id]?.answer = UnlockResult(denied: true); return }
         guard !unlocking else { throw LinkError.refused("Another iPhone is unlocking the library. Try again in a moment.") }
@@ -171,8 +171,8 @@ import UniformTypeIdentifiers
             willOpen(true); do { try await library.unlock(device: d.id, wrap: w) } catch { if library.state != .open { willOpen(false) }; throw LinkError.refused("The library on the Mac couldn't be opened. Unlock it there.") }
         }
         // Checked again: only the list inside the open library counts.
-        guard library.state == .open, let now = device(d.id), now.kind == .phone, now.approve == pk, let t = device(ask.ask.device), t.kind == .tv, asks[a.id] != nil else { throw LinkError.refused("That device isn't paired any more.") }
-        try? library.countPIN(t.id, 0); let token = open(t); asks[a.id]?.answer = UnlockResult(token: token)
+        guard library.state == .open, let now = device(d.id), now.kind == .phone, now.approve == pk, let t = device(ask.ask.device), t.kind == .tv || t.id == d.id, asks[a.id] != nil else { throw LinkError.refused("That device isn't paired any more.") }
+        if t.kind == .tv { try? library.countPIN(t.id, 0) }; let token = open(t); asks[a.id]?.answer = UnlockResult(token: token)
     }
     private func open(_ d: Device) -> String { let t = randomBytes(32).map { String(format: "%02x", $0) }.joined(); sessions.removeAll { $0.device == d.id }; sessions.append(Session(device: d.id, name: d.name, token: t)); tidy(); return t }
     private func pin(_ d: Device, _ p: String) throws -> UnlockResult {
@@ -224,15 +224,16 @@ import UniformTypeIdentifiers
         case (.tv, "pair") where p.last == "claim":
             guard let t = tv, t.code.id == id, let me else { return nil }; tv = (t.code, min(t.ends, Date().addingTimeInterval(15)))   // it can ask again if the answer got lost
             return try json(TVClaim(proof: LinkProof.host(t.code.secret, host: me.id, tv: id), port: port, hosts: Self.addresses(extraAddress)))
-        case (.tv, "unlock"):
+        // An iPhone asks for itself the same way, and only its own signature lets it in.
+        case (.tv, "unlock"), (.phone, "unlock"):
             if tv?.code.id == id { tv = nil; listener?.service = nil; refreshTrust() }
             if p.last == "ask" {
                 asks = asks.filter { $0.value.ask.device != id }; let a = Waiting.Ask(id: UUID(), name: d.name, device: id, at: Date()); asks[a.id] = Ask(ask: a); return try json(UnlockTicket(id: a.id))
             }
-            if p.last == "pin" { let e: PINEntry = try body(r); return try json(pin(d, e.pin)) }
+            if p.last == "pin", d.kind == .tv { let e: PINEntry = try body(r); return try json(pin(d, e.pin)) }
             guard p.count == 3, p[1] == "result", let i = UUID(uuidString: p[2]), let a = asks[i], a.ask.device == id else { throw LinkError.refused("That request has ended.") }
             if a.answer != nil { asks[i] = nil }; return try json(a.answer ?? UnlockResult())
-        case (.tv, "s"):
+        case (_, "s"):
             guard p.count >= 3, library.state == .open, let i = sessions.firstIndex(where: { LinkProof.matches(Data($0.token.utf8), Data(p[1].utf8)) && $0.device == id }) else { throw LinkError.locked }
             sessions[i].seen = Date(); if p[2] != "library", p[2] != "ping" { sessions[i].used = Date() }; return try await session(i, d, Array(p.dropFirst(2)), r)
         default: return nil
@@ -251,6 +252,9 @@ import UniformTypeIdentifiers
             guard p.count > 1 else { return nil }; let v = try video(p[1]); guard let f = p[0] == "clip" ? v.clip : v.poster, let b = await library.bytes(f, of: v) else { return nil }
             return (p[0] == "clip" ? "video/mp4" : "image/heic", b)
         case "rate": let b: RateChange = try body(r); try library.rate([b.video], b.rating); return ok
+        case "picture":
+            let b: PictureChange = try body(r), v = try video(b.video.uuidString); guard b.at.isFinite, b.at >= 0, b.at <= v.duration + 1 else { return nil }
+            do { try await library.makeArtwork(v.id, at: b.clip ? v.posterTime : b.at, clipAt: b.clip ? b.at : v.clipStart) } catch { throw LinkError.refused("The picture couldn't be made. Try again in a moment.") }; return ok
         case "report":
             let b: PlayReport = try body(r); guard b.seconds.isFinite, b.position.isFinite, b.seconds >= 0, b.position >= 0 else { return nil }
             var x = Play(device: d.name); x.id = b.play; x.date = min(b.started, Date()); x.seconds = min(b.seconds, 86_400); sessions[i].playing = Date(); try library.record(b.video, x, position: b.position); return ok

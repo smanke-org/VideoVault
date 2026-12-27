@@ -30,16 +30,16 @@ struct DeviceSettings: View {
                     }
                 }
                 if let n = h.newPhone {
-                    VStack(alignment: .leading, spacing: 8) { Text("Pair with “\(n.name)”?").font(.headline); Caption("It will be able to unlock this library with its Face ID and let Apple TVs in. Pair only if your iPhone shows this same number:"); Text(n.check).font(.system(size: 28, weight: .semibold, design: .monospaced)).textSelection(.disabled); HStack { Button("Don't Pair") { h.answerPhone(false) }; Button("Pair") { h.answerPhone(true) }.buttonStyle(.borderedProminent) } }
+                    VStack(alignment: .leading, spacing: 8) { Text("Pair with “\(n.name)”?").font(.headline); Caption("It will be able to open this library with Face ID or Touch ID, play from it, and let Apple TVs in. Pair only if it shows this same number:"); Text(n.check).font(.system(size: 28, weight: .semibold, design: .monospaced)).textSelection(.disabled); HStack { Button("Don't Pair") { h.answerPhone(false) }; Button("Pair") { h.answerPhone(true) }.buttonStyle(.borderedProminent) } }
                 } else if let c = h.code {
                     HStack(alignment: .top, spacing: 16) {
                         if let q = Self.code(LinkCode.text(c, "host")) { Image(decorative: q, scale: 1).interpolation(.none).resizable().frame(width: 190, height: 190).padding(8).background(.white, in: .rect(cornerRadius: 8)).accessibilityLabel("Pairing code") }
-                        VStack(alignment: .leading, spacing: 8) { Text("Scan this with VideoVault on your iPhone").font(.headline); Caption("The code works once, for five minutes. Don't share a picture of it."); Button("Cancel") { h.cancelPairing() } }
+                        VStack(alignment: .leading, spacing: 8) { Text("Scan this with VideoVault on your iPhone or iPad").font(.headline); Caption("The code works once, for five minutes. Don't share a picture of it."); Button("Cancel") { h.cancelPairing() } }
                     }
-                } else { Button("Pair an iPhone…") { attempt { try h.startPairing() } }.disabled(!settings.serveDevices) }
+                } else { Button("Pair an iPhone or iPad…") { attempt { try h.startPairing() } }.disabled(!settings.serveDevices) }
                 if let n = h.lastPaired { Label("“\(n)” is paired.", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 Notice(text: error)
-            } header: { Text("Devices") } footer: { Caption("To add an Apple TV, open VideoVault on it and scan its code with a paired iPhone.") }
+            } header: { Text("Devices") } footer: { Caption("To add an Apple TV, open VideoVault on it and scan its code with a paired iPhone or iPad.") }
             .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) { Button("Remove", role: .destructive) { if let d = removing { attempt { try model.library.removeDevice(d.id) } } }; Button("Cancel", role: .cancel) {} } message: { Text("It's cut off right away and has to be paired again to connect.") }
             .alert("Rename Device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) { TextField("Name", text: $name); Button("Cancel", role: .cancel) {}; Button("Rename") { if let d = renaming { let n = name; attempt { try model.library.renameDevice(d.id, to: n) } } } }
             Section {

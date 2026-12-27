@@ -107,6 +107,25 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(await fails { let u: UnlockResult = try await fake.call("/unlock/result/\(ft.id)"); if u.token == nil { throw LinkError.locked } })
         await r.done()
     }
+    /// An iPhone opens the library for itself, locked or not. No other device can answer for it.
+    @Test func phonesOpenTheLibrary() async throws {
+        let r = try Rig(); try await r.ready(["movtext.mp4"]); let t = try await PhoneLink.open(r.phoneLink) { r.keys }, l: RemoteLibrary = try await r.phoneLink.call("/s/\(t)/library"); #expect(l.videos.count == 1)
+        #expect(await fails { _ = try await r.tvLink.data("/s/\(t)/library") })
+        #expect(await fails { _ = try await PhoneLink.open(r.phoneLink) { SoftKeys() } }); #expect(await fails { _ = try await PhoneLink.open(r.phoneLink) { throw LinkError.failed("Face ID") } })
+        // A second iPhone doesn't see the first one's request and can't answer it.
+        let keys = SoftKeys(), me = try LinkIdentity(.init()); try r.host.startPairing(); var c = try #require(r.host.code); c.hosts = ["127.0.0.1"]; let code = c
+        async let p = PhoneLink.pair(code, me: me, name: "Second", keys: keys); #expect(await until(5) { r.host.newPhone != nil }); r.host.answerPhone(true); let second = r.local(try await p).link(me)
+        let k: UnlockTicket = try await r.phoneLink.call("/unlock/ask"), w: Waiting = try await second.call("/waiting"); #expect(w.asks.isEmpty)
+        #expect(await fails { try await PhoneLink.answer(.init(id: k.id, name: "", device: r.phone.id, at: Date()), allow: true, w, second, keys: keys) }); let none: UnlockResult = try await r.phoneLink.call("/unlock/result/\(k.id)"); #expect(none.token == nil)
+        r.lib.lock(); await r.lib.settle(); #expect(r.lib.state == .locked); let t2 = try await PhoneLink.open(r.phoneLink) { r.keys }; #expect(r.lib.state == .open); #expect(!(await fails { _ = try await r.phoneLink.data("/s/\(t2)/library") })); await r.done()
+    }
+    /// The picture in the library can be picked from any device that has it open.
+    @Test func picturesCanBePicked() async throws {
+        let r = try Rig(); try await r.ready(["longindex.mp4"]); let id = r.lib.videos[0].id; try await r.lib.makeArtwork(id); let old = r.lib.videos[0], t = try #require(try await r.letIn().token); func near(_ a: Double?, _ b: Double) -> Bool { abs((a ?? -9) - b) < 0.1 }
+        try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 200, clip: false)); var v = r.lib.videos[0]; #expect(v.poster != nil && v.poster?.id != old.poster?.id && near(v.posterTime, 200) && v.clipStart == old.clipStart)
+        try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 100, clip: true)); v = r.lib.videos[0]; #expect(near(v.posterTime, 200) && near(v.clipStart, 100))
+        #expect(await fails { try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 99_000, clip: false)) }); #expect(await fails { try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: UUID(), at: 1, clip: false)) }); await r.done()
+    }
     /// The first connections fail while iOS asks about the local network.
     @Test func pairingWaitsForTheNetwork() async throws {
         let r = try Rig(); try await r.ready(); try r.host.startPairing(); var c = try #require(r.host.code); c.hosts = ["127.0.0.1"]; let to = c.port; c.port = 8797; let code = c, me = try LinkIdentity(.init()), keys = SoftKeys()

@@ -18,7 +18,8 @@ struct PlayerView: View {
     @ObservedObject var playing: Playing
     var body: some View {
         PlayerScreen(playing: playing).ignoresSafeArea()
-            .overlay { if let p = playing.problem { VStack(spacing: 30) { Text(p).multilineTextAlignment(.center); Button("Close") { model.closePlayer() } }.padding(60).background(.regularMaterial, in: .rect(cornerRadius: 30)).frame(maxWidth: 1000) } }
+            .overlay { if let p = playing.problem { VStack(spacing: 30) { Text(p).multilineTextAlignment(.center); HStack(spacing: 30) { Button("Try Again") { playing.load(at: playing.time) }; Button("Close") { model.closePlayer() } } }.padding(60).background(.regularMaterial, in: .rect(cornerRadius: 30)).frame(maxWidth: 1000) } }
+            .overlay(alignment: .top) { if let s = playing.said { Text(s).padding(.horizontal, 36).padding(.vertical, 18).glassEffect().padding(.top, 60) } }
     }
 }
 
@@ -67,16 +68,16 @@ struct BrowseView: View {
                     if l.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Import videos with VideoVault on your Mac.")) } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 50) {
-                                HStack { Text("VideoVault").font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
+                                HStack { Text("VideoVault").font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
                                 ForEach(l.lists) { s in Shelf(list: s) }
                             }.padding(.bottom, 60)
                         }.scrollClipDisabled()
                     }
                 } else { VStack(spacing: 30) { ProgressView(); if let n = model.note { Text(n).foregroundStyle(.secondary) } } }
             }
-            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }
+            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { _ in SearchView() }
         }
-        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "detail" { path.append(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
+        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
     }
     @State private var tested = false
 }
@@ -100,6 +101,15 @@ struct GridView: View {
     var body: some View {
         let now = model.library?.lists.first { $0.id == list.id }
         ScrollView { LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 4), spacing: 50) { ForEach(now.map(model.videos) ?? []) { Card(video: $0) } }.padding(.vertical, 30) }.navigationTitle(list.name).scrollClipDisabled()
+    }
+}
+
+struct SearchView: View {
+    @EnvironmentObject var model: TVModel
+    @State private var query = ""
+    var body: some View {
+        let q = query.trimmingCharacters(in: .whitespaces), v = (model.library?.videos ?? []).filter { v in q.isEmpty || v.title.localizedStandardContains(q) || v.tags.contains { $0.localizedStandardContains(q) } }
+        ScrollView { if v.isEmpty { ContentUnavailableView("Nothing Found", systemImage: "magnifyingglass") } else { LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 4), spacing: 50) { ForEach(v) { Card(video: $0) } }.padding(.vertical, 30) } }.scrollClipDisabled().searchable(text: $query, prompt: "Titles and tags")
     }
 }
 
@@ -130,27 +140,6 @@ struct Card: View {
         .onDisappear { clip = nil }
     }
 }
-/// A silent clip played from memory; nothing is written.
-@MainActor final class Clip: NSObject, AVAssetResourceLoaderDelegate {
-    private nonisolated let data: Data; let player: AVQueuePlayer; private var loop: AVPlayerLooper?
-    init(_ d: Data) {
-        data = d; player = AVQueuePlayer(); super.init()
-        let a = AVURLAsset(url: URL(string: "vvclip://clip.mp4")!); a.resourceLoader.setDelegate(self, queue: .global()); player.isMuted = true; player.allowsExternalPlayback = false; player.preventsDisplaySleepDuringVideoPlayback = false
-        loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: a)); player.play()
-    }
-    nonisolated func resourceLoader(_ l: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource r: AVAssetResourceLoadingRequest) -> Bool {
-        if let i = r.contentInformationRequest { i.contentType = "public.mpeg-4"; i.contentLength = Int64(data.count); i.isByteRangeAccessSupported = true }
-        if let q = r.dataRequest { let a = Int(q.requestedOffset), e = q.requestsAllDataToEndOfResource ? data.count : min(data.count, a + q.requestedLength); if a < e { q.respond(with: data.subdata(in: a..<e)) } }
-        r.finishLoading(); return true
-    }
-}
-struct ClipView: UIViewRepresentable {
-    let clip: Clip
-    final class V: UIView { override class var layerClass: AnyClass { AVPlayerLayer.self } }
-    func makeUIView(context: Context) -> V { let v = V(), l = v.layer as! AVPlayerLayer; l.videoGravity = .resizeAspectFill; l.player = clip.player; return v }
-    func updateUIView(_ v: V, context: Context) { (v.layer as! AVPlayerLayer).player = clip.player }
-}
-
 struct DetailView: View {
     /// HDR needs the TV to change modes, which tvOS only allows with this setting on.
     private var needsMatching: Bool { AVPlayer.eligibleForHDRPlayback && UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first?.avDisplayManager.isDisplayCriteriaMatchingEnabled == false }

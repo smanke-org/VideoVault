@@ -1,0 +1,82 @@
+import AVKit
+import Network
+import SwiftUI
+
+/// The open library on this device, and what's playing from it. Everything is in memory and goes when it locks.
+@MainActor class LibraryModel: ObservableObject {
+    @Published var note: String?
+    @Published var library: RemoteLibrary?
+    @Published var playing: Playing?
+    var link: HostLink?, me: LinkIdentity?; private(set) var token = ""
+    private var watch: Task<Void, Never>?, relay: Relay?, port: UInt16 = 0, lastUse = Date(), unsent: [UUID: PlayReport] = [:], byID: [UUID: RemoteVideo] = [:]
+    let art = ArtStore()
+
+    /// The library was locked, here or on the Mac.
+    func closed(_ why: String?) { leave(); note = why }
+    func enter(_ t: String) {
+        token = t; note = nil; lastUse = Date(); Debug.log("OPEN")
+        if let h = link { Task { if let x: Hello = try? await h.call("/hello") { await h.learn(x.hosts); if var p = Store.paired { p.hosts = await h.hosts; Store.paired = p } } } }
+        watch?.cancel(); watch = Task {
+            while !Task.isCancelled {
+                await refresh(); await sendReports(); if Task.isCancelled { return }
+                if playing == nil, -lastUse.timeIntervalSinceNow > 1800 { return closed(nil) }
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+    }
+    func used() { lastUse = Date() }
+    /// Forgets everything shown and tells the Mac.
+    func leave() {
+        playing?.close(); playing = nil; watch?.cancel(); watch = nil; relay?.stop(); relay = nil; library = nil; byID = [:]; art.clear()
+        let t = token, l = link; token = ""; if !t.isEmpty, let l {
+            let left = Array(unsent.values); unsent = [:]; let b = UIApplication.shared.beginBackgroundTask()
+            Task { for r in left { try? await l.send("/s/\(t)/report", r) }; _ = try? await l.data("/s/\(t)/lock"); UIApplication.shared.endBackgroundTask(b) } }
+    }
+
+    // MARK: The library
+
+    func path(_ s: String) -> String { "/s/\(token)/\(s)" }
+    func refresh() async {
+        guard let link, !token.isEmpty else { return }
+        do { let d = try await link.data(path("library") + (library.map { "/" + $0.version } ?? "")); if !d.isEmpty { let l = try JSONDecoder().decode(RemoteLibrary.self, from: d); byID = Dictionary(uniqueKeysWithValues: l.videos.map { ($0.id, $0) }); library = l; Debug.log("LIBRARY \(l.videos.count) videos, \(l.lists.count) lists") }; note = nil }
+        catch LinkError.locked { closed("The library was locked on the Mac."); } catch { if !Task.isCancelled { note = error.localizedDescription } }
+    }
+    func videos(_ l: RemoteList) -> [RemoteVideo] { l.videos.compactMap { byID[$0] } }
+    func video(_ id: UUID) -> RemoteVideo? { byID[id] }
+    func rate(_ v: RemoteVideo, _ n: Int) { guard let link else { return }; Task { do { try await link.send(path("rate"), RateChange(video: v.id, rating: n)); await refresh() } catch { note = error.localizedDescription } } }
+
+    // MARK: Playing
+
+    func play(_ v: RemoteVideo, at: Double?) {
+        guard let link, v.available, playing == nil else { return }; used()
+        Task {
+            do {
+                try await connect(link); guard playing == nil, !token.isEmpty else { return }
+                playing = Playing(v, at: at ?? v.position ?? 0, model: self)
+            } catch { note = error.localizedDescription }
+        }
+    }
+    func url(_ v: RemoteVideo, _ q: Quality) -> URL { URL(string: "http://127.0.0.1:\(port)/s/\(token)/play/\(v.id)/\(q.rawValue)/master.m3u8")! }
+    func closePlayer() { playing?.close(); playing = nil; used(); Task { await sendReports(); await refresh() } }
+    private func connect(_ l: HostLink) async throws { if relay == nil { let r = try Relay(l, prefix: "/s/\(token)/play/"); port = try await r.start(); relay = r } }
+    /// iOS drops the way to the Mac while an app is away, so it's made again, and a video goes on from its place, paused.
+    func reconnect() { guard let link, !token.isEmpty, relay != nil else { return }; relay?.stop(); relay = nil; Task { do { try await connect(link); playing?.load(at: playing?.time ?? 0, play: false) } catch { note = error.localizedDescription } } }
+    /// Makes the picture on screen the one in the library, or starts the library's clip there. Says how it went.
+    func pick(_ v: RemoteVideo, at: Double, clip: Bool) async -> String { guard let link else { return "" }; do { try await link.send(path("picture"), PictureChange(video: v.id, at: at, clip: clip)); await refresh(); return clip ? "The library clip starts here now." : "This is the library picture now." } catch { return error.localizedDescription } }
+    /// Kept until the Mac has it, so a dropped connection doesn't lose the place.
+    func report(_ r: PlayReport) { unsent[r.play] = r; Task { await sendReports() } }
+    private func sendReports() async { guard let link, !token.isEmpty else { return }; for (k, r) in unsent { if (try? await link.send(path("report"), r)) != nil, unsent[k]?.seconds == r.seconds { unsent[k] = nil } } }
+}
+
+/// Pictures in memory only, dropped when the library locks.
+@MainActor final class ArtStore {
+    private let cache = NSCache<NSUUID, UIImage>(); private var turn = 0
+    init() { cache.totalCostLimit = 200 << 20 }
+    func clear() { turn += 1; cache.removeAllObjects() }
+    func ready(_ v: RemoteVideo) -> UIImage? { v.poster.flatMap { cache.object(forKey: $0 as NSUUID) } }
+    func picture(_ v: RemoteVideo, _ m: LibraryModel) async -> UIImage? {
+        guard let id = v.poster, let l = m.link else { return nil }; if let i = ready(v) { return i }; let t = turn
+        guard let d = try? await l.data(m.path("poster/\(v.id)")), let i = await UIImage(data: d)?.byPreparingForDisplay(), t == turn else { return nil }
+        cache.setObject(i, forKey: id as NSUUID, cost: Int(i.size.width * i.size.height * i.scale * i.scale) * 4); return i
+    }
+}

@@ -23,6 +23,9 @@ fi
 wait_for "VV CODE" $O/tv.log; C=$(sed -n 's/^VV CODE //p' $O/tv.log | tr -d '\r')
 SIMCTL_CHILD_VV_SCAN="$C" SIMCTL_CHILD_VV_AUTO=1 xcrun simctl launch --console --terminate-running-process "$PH" com.smanke.VideoVault.phone > $O/phone2.log 2>&1 & P1=$!
 sleep 2; xcrun simctl io "$PH" screenshot $O/phone.png >/dev/null 2>&1
+if [ -n "$STAY" ]; then   # leaves it running for trying by hand, until .build/sim/stop appears
+  for _ in $(seq 1 20); do face; grep -q "VV LIBRARY" $O/tv.log && break; sleep 1; done; wait_for "VV LIBRARY" $O/tv.log 10 || exit 1; echo READY; for _ in $(seq 1 1800); do [ -e $O/stop ] && break; sleep 1; done; exit 0
+fi
 for i in $(seq 1 ${2:-60}); do face; grep -q "VV DONE\|VV FAILED" $O/tv.log && break; [ $i = ${SHOT:-14} ] && xcrun simctl io "$TV" screenshot $O/tv.png >/dev/null 2>&1; sleep 1; done
 sleep 1; xcrun simctl io "$TV" screenshot $O/tv-end.png >/dev/null 2>&1
 [ -n "$HOME_AFTER" ] && { xcrun simctl launch "$TV" com.apple.TVSettings >/dev/null; sleep 4; }
