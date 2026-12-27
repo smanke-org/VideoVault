@@ -45,13 +45,24 @@ extension Help {
             .text("When a drive isn't connected, its videos stay in the list, dimmed, and come back when it does."),
             .text("If you moved the folder and VideoVault can't find it, choose Locate in Settings › Storage."),
         ]),
+        HelpTopic(id: "devices", title: "Apple TV and iPhone", symbol: "appletv", blocks: [
+            .text("Apple TVs play from this Mac. Your iPhone lets them in. Nothing is stored on either one, and nothing goes through the internet."),
+            .text("1. In Settings › Devices, click Pair an iPhone and scan the code with VideoVault on the iPhone."),
+            .text("2. Check the name and click Pair on the Mac."),
+            .text("3. Open VideoVault on the Apple TV. On the iPhone, choose Add Apple TV and scan the code on the TV."),
+            .text("Each time you open VideoVault on an Apple TV, it asks your iPhone. Open VideoVault there and confirm with Face ID. This works when the library is locked too: it opens for the TV while the window on this Mac stays locked."),
+            .text("The TV locks when you leave the app and after 30 minutes without use. With a PIN, you can also open it from the TV while the library is open on this Mac."),
+            .text("If the connection can't keep up, the picture is converted to a smaller size as you watch. You can pick the quality, subtitles and a rating from the player's controls."),
+            .text("Lost a device? Remove it in Settings › Devices. If you use the emergency words, every device has to be paired again."),
+            .tip("If a device can't connect, check that this Mac is awake and that its firewall allows VideoVault to receive connections."),
+        ]),
         HelpTopic(id: "another-mac", title: "Moving to Another Mac", symbol: "macbook.and.iphone", blocks: [
             .text("On the new Mac, choose Open an Existing Library, pick a storage folder, and enter your password or emergency words. That Mac then holds the library, and the old one stops using it the next time it sees that storage."),
             .text("Videos stored on the old Mac's own drive need copying: copy its VideoVault folder to the new Mac, then choose Locate in Settings › Storage."),
             .tip("Finish imports on the old Mac first. Changes it makes after the move are not carried over."),
         ]),
         HelpTopic(id: "locking", title: "Locking", symbol: "lock", blocks: [
-            .text("The library locks when the Mac sleeps, when its screen locks, after a time without use, and when you quit. Playing a video counts as use. If an import is running, the window locks at once and the library closes when the import is done."),
+            .text("The library locks when the Mac sleeps, when its screen locks, after a time without use, and when you quit. Playing a video counts as use. If an import is running, or a TV is connected, the window locks at once and the library closes when that is done. Putting the Mac to sleep ends TV connections too."),
             .keys([("⌃⌘L", "Lock now"), ("⌘O", "Import"), ("⌘,", "Settings"), ("⌘?", "Help")]),
         ]),
         HelpTopic(id: "settings", title: "Settings", symbol: "gearshape", blocks: [

@@ -2,3 +2,5 @@
 *.xcodeproj/
 gen/
 .DS_Store
+Devices/VideoVaultDevices.xcodeproj/
+Devices/gen/

@@ -1,4 +1,5 @@
 #if DEBUG
+import Link
 import SwiftUI
 import VaultCore
 
@@ -8,6 +9,7 @@ enum Snapshot {
     static func runIfRequested() {
         let e = ProcessInfo.processInfo.environment; guard AppModel.isTest, let out = e["VIDEOVAULT_SHOTS"], let fx = e["VV_FIXTURES"] else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
+        if let f = e["VV_SERVE"] { Task { do { try await serve(f.split(separator: ",").map { URL(fileURLWithPath: String($0)) }) } catch { print("SERVE FAILED \(error)"); QuitConfirmation.quitNow() } }; return }
         if let big = e["VV_BIG"] { Task { do { try await smooth(URL(fileURLWithPath: big), URL(fileURLWithPath: e["VV_PLACE"] ?? out)) } catch { print("SMOOTH FAILED \(error)") }; QuitConfirmation.quitNow() }; return }
         Task { do { try await run(URL(fileURLWithPath: out), URL(fileURLWithPath: fx)) } catch { print("SNAPSHOT FAILED \(error)") }; QuitConfirmation.quitNow() }
     }
@@ -28,6 +30,19 @@ enum Snapshot {
     }
     static func host(_ v: some View, _ name: String, _ out: URL, _ size: NSSize = NSSize(width: 640, height: 520)) async {
         let w = NSWindow(contentViewController: NSHostingController(rootView: v.environmentObject(AppModel.shared))); w.setContentSize(size); w.isReleasedWhenClosed = false; w.orderBack(nil); await shot(w, name, out); w.close()
+    }
+    /// A throwaway library served to test devices: accepts the first iPhone by itself and prints what devices do.
+    static func serve(_ files: [URL]) async throws {
+        setvbuf(stdout, nil, _IONBF, 0); let m = AppModel.shared, l = m.library, d = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VV_PLACE"]!); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        try await l.create(password: "test library password", emergency: Passwords.newEmergencyWords(), firstLocation: d); m.importFiles(files); try await Task.sleep(for: .seconds(1)); await m.queue.finish(); for v in l.videos where v.poster == nil { try? await l.makeArtwork(v.id) }; print("SERVE artwork \(l.videos.map { "\($0.poster != nil)/\($0.clip != nil)" })")
+        try m.host.startPairing(); print("SERVE CODE \(LinkCode.text(m.host.code!, "host"))"); var was = "", locked = false
+        while true {
+            if m.host.newPhone != nil { m.host.answerPhone(true); print("SERVE paired iPhone") }
+            let now = "\(l.state) covered \(!m.isOpen) devices \(l.devices.count) sessions \(m.host.sessions.count) played \(l.videos.map { $0.plays.map { Int($0.seconds) } })"; if now != was { print("SERVE \(now)"); was = now }
+            // Locks once everything is paired, so the iPhone has to open the library.
+            if !locked, l.devices.count == 2, m.host.sessions.isEmpty, ProcessInfo.processInfo.environment["VV_LOCK"] != nil { locked = true; m.lock(); print("SERVE locked") }
+            try await Task.sleep(for: .milliseconds(200))
+        }
     }
     /// Plays a large file in the window and reports how it went. VV_BIG is the file, VV_PLACE the folder for the library.
     static func smooth(_ file: URL, _ place: URL) async throws {
@@ -57,7 +72,7 @@ enum Snapshot {
             m.player?.play(); try await Task.sleep(for: .seconds(1)); m.closePlayer()
             if let f = l.videos.first(where: { $0.id == v.id }), let c = f.clip, let d = await l.bytes(c, of: f) { let p = ClipPlayer(d), w = NSWindow(contentViewController: NSHostingController(rootView: LayerView(layer: p.layer))); w.setContentSize(NSSize(width: 320, height: 180)); w.isReleasedWhenClosed = false; await window(w, "19-clip", out); p.stop(); w.close() }; print("history: \(l.videos.first { $0.id == v.id }!.position ?? -1)")
         }
-        for t in ["General", "Security", "Storage"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
+        for t in ["General", "Security", "Storage", "Devices"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
         await host(ChangeSheet(words: false) {}, "10-change-password", out, NSSize(width: 440, height: 320))
         HelpWindow.shared.show(topic: "passwords"); await shot(HelpWindow.shared.window, "11-help", out); AppInfo.showAbout(); await shot(NSApp.windows.first { $0.title.contains("About") }, "12-about", out)
         m.lock(); await shot(main, "13-locked", out); print("locked: \(l.state) videos in memory: \(l.videos.count)")

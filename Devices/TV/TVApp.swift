@@ -1,0 +1,176 @@
+import AVFoundation
+import SwiftUI
+
+@main struct VideoVaultTV: App {
+    @StateObject private var model = TVModel()
+    @Environment(\.scenePhase) private var phase
+    var body: some Scene {
+        WindowGroup {
+            Group { switch model.screen { case .pairing: PairView(); case .locked: LockView(); case .open: BrowseView() } }
+                .environmentObject(model).fullScreenCover(item: $model.playing, onDismiss: { model.closePlayer() }) { p in PlayerView(playing: p).environmentObject(model) }
+                .onAppear { Cover.install(); try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback); if Debug.env("VV_RESET") != nil { Store.reset() }; model.start() }
+                .onChange(of: phase) { _, p in if p == .background { model.lock() } else if p == .active { model.resume() } }
+        }
+    }
+}
+struct PlayerView: View {
+    @EnvironmentObject var model: TVModel
+    @ObservedObject var playing: Playing
+    var body: some View {
+        PlayerScreen(playing: playing).ignoresSafeArea()
+            .overlay { if let p = playing.problem { VStack(spacing: 30) { Text(p).multilineTextAlignment(.center); Button("Close") { model.closePlayer() } }.padding(60).background(.regularMaterial, in: .rect(cornerRadius: 30)).frame(maxWidth: 1000) } }
+    }
+}
+
+struct PairView: View {
+    @EnvironmentObject var model: TVModel
+    var body: some View {
+        HStack(spacing: 90) {
+            if let c = model.code, let i = codeImage(LinkCode.text(c, "tv")) { Image(uiImage: i).interpolation(.none).resizable().frame(width: 460, height: 460).padding(30).background(.white, in: .rect(cornerRadius: 30)).accessibilityLabel("Pairing code") }
+            VStack(alignment: .leading, spacing: 30) {
+                Text("Pair This Apple TV").font(.title2.bold())
+                Text("1. On your iPhone, open VideoVault. If it isn't paired yet, pair it with your Mac first.\n\n2. Choose Add Apple TV and scan this code.\n\n3. Keep this screen open until it finishes.").foregroundStyle(.secondary)
+                Text("The Mac has to be on the same network, with its library unlocked.").font(.callout).foregroundStyle(.secondary)
+                if let n = model.note { Text(n).foregroundStyle(.orange) }
+                Button("New Code") { model.pair() }
+            }.frame(maxWidth: 800, alignment: .leading)
+        }
+    }
+}
+
+struct LockView: View {
+    @EnvironmentObject var model: TVModel
+    @State private var pin = ""
+    @State private var entering = false
+    @State private var error: String?
+    @State private var unpairing = false
+    var body: some View {
+        VStack(spacing: 36) {
+            Image(systemName: "lock.fill").font(.system(size: 90)).foregroundStyle(.tint)
+            Text("VideoVault Is Locked").font(.title2.bold())
+            Text(model.isAsking ? "Open VideoVault on your iPhone to let this Apple TV in." : "Ask your iPhone to let this Apple TV in.").foregroundStyle(.secondary)
+            if let n = error ?? model.note { Text(n).foregroundStyle(.orange).multilineTextAlignment(.center).frame(maxWidth: 1100) }
+            HStack(spacing: 30) { if !model.isAsking { Button("Ask iPhone") { error = nil; model.ask() } }; Button("Use PIN") { error = nil; pin = ""; entering = true }; Button("Unpair…") { unpairing = true } }
+        }
+        .alert("Enter PIN", isPresented: $entering) { SecureField("PIN", text: $pin).keyboardType(.numberPad); Button("Unlock") { let p = pin; pin = ""; Task { error = await model.enter(pin: p) } }; Button("Cancel", role: .cancel) { pin = "" } }
+        .confirmationDialog("Unpair this Apple TV?", isPresented: $unpairing) { Button("Unpair", role: .destructive) { model.unpair() }; Button("Cancel", role: .cancel) {} } message: { Text("It has to be paired again with your iPhone to connect. Also remove it in VideoVault on the Mac.") }
+    }
+}
+
+struct BrowseView: View {
+    @EnvironmentObject var model: TVModel
+    @State private var path = NavigationPath()
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if let l = model.library {
+                    if l.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Import videos with VideoVault on your Mac.")) } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 50) {
+                                HStack { Text("VideoVault").font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
+                                ForEach(l.lists) { s in Shelf(list: s) }
+                            }.padding(.bottom, 60)
+                        }.scrollClipDisabled()
+                    }
+                } else { VStack(spacing: 30) { ProgressView(); if let n = model.note { Text(n).foregroundStyle(.secondary) } } }
+            }
+            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }
+        }
+        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "detail" { path.append(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
+    }
+    @State private var tested = false
+}
+struct Shelf: View {
+    @EnvironmentObject var model: TVModel
+    let list: RemoteList
+    var body: some View {
+        let v = model.videos(list)
+        VStack(alignment: .leading, spacing: 18) {
+            Label(list.name, systemImage: list.symbol).font(.headline).foregroundStyle(.secondary)
+            ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 40) {
+                ForEach(v.prefix(20)) { Card(video: $0).frame(width: 400) }
+                if v.count > 20 { NavigationLink(value: list) { VStack { Image(systemName: "square.grid.2x2").font(.largeTitle); Text("See All \(v.count)") }.frame(width: 400, height: 225) }.buttonStyle(.card) }
+            }.padding(.vertical, 20) }.scrollClipDisabled().scrollIndicators(.hidden)
+        }.focusSection()
+    }
+}
+struct GridView: View {
+    @EnvironmentObject var model: TVModel
+    let list: RemoteList
+    var body: some View {
+        let now = model.library?.lists.first { $0.id == list.id }
+        ScrollView { LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 4), spacing: 50) { ForEach(now.map(model.videos) ?? []) { Card(video: $0) } }.padding(.vertical, 30) }.navigationTitle(list.name).scrollClipDisabled()
+    }
+}
+
+struct Card: View {
+    @EnvironmentObject var model: TVModel
+    let video: RemoteVideo
+    @FocusState private var focused: Bool
+    @State private var picture: UIImage?
+    @State private var clip: Clip?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(value: video) {
+                Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary)
+                    .overlay { if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
+                    .overlay { if let clip { ClipView(clip: clip) } }
+                    .overlay(alignment: .bottomTrailing) { Text(Duration.seconds(video.duration).formatted(.time(pattern: video.duration >= 3600 ? .hourMinuteSecond : .minuteSecond))).font(.caption2.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 3).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(10) }
+                    .overlay(alignment: .bottomLeading) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 6).frame(maxHeight: .infinity, alignment: .bottom) } } }
+                    .clipped().opacity(video.available ? 1 : 0.4)
+            }.buttonStyle(.card).focused($focused).onPlayPauseCommand { model.play(video, at: nil) }.accessibilityLabel(video.title)
+            HStack(spacing: 8) { if !video.played { Circle().fill(.tint).frame(width: 12, height: 12).accessibilityLabel("Unwatched") }; Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").foregroundStyle(.yellow) } }.font(.caption).foregroundStyle(focused ? .primary : .secondary)
+        }
+        .task(id: video.poster) { picture = model.art.ready(video); if picture == nil { picture = await model.art.picture(video, model) } }
+        .task(id: focused) {
+            clip = nil; guard focused else { return }; model.used()
+            guard video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, model.playing == nil, let l = model.link else { return }
+            try? await Task.sleep(for: .milliseconds(700)); guard !Task.isCancelled, let d = try? await l.data(model.path("clip/\(video.id)")), !Task.isCancelled else { return }; clip = Clip(d); Debug.log("CLIP \(d.count)")
+        }
+        .onDisappear { clip = nil }
+    }
+}
+/// A silent clip played from memory; nothing is written.
+@MainActor final class Clip: NSObject, AVAssetResourceLoaderDelegate {
+    private nonisolated let data: Data; let player: AVQueuePlayer; private var loop: AVPlayerLooper?
+    init(_ d: Data) {
+        data = d; player = AVQueuePlayer(); super.init()
+        let a = AVURLAsset(url: URL(string: "vvclip://clip.mp4")!); a.resourceLoader.setDelegate(self, queue: .global()); player.isMuted = true; player.allowsExternalPlayback = false; player.preventsDisplaySleepDuringVideoPlayback = false
+        loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: a)); player.play()
+    }
+    nonisolated func resourceLoader(_ l: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource r: AVAssetResourceLoadingRequest) -> Bool {
+        if let i = r.contentInformationRequest { i.contentType = "public.mpeg-4"; i.contentLength = Int64(data.count); i.isByteRangeAccessSupported = true }
+        if let q = r.dataRequest { let a = Int(q.requestedOffset), e = q.requestsAllDataToEndOfResource ? data.count : min(data.count, a + q.requestedLength); if a < e { q.respond(with: data.subdata(in: a..<e)) } }
+        r.finishLoading(); return true
+    }
+}
+struct ClipView: UIViewRepresentable {
+    let clip: Clip
+    final class V: UIView { override class var layerClass: AnyClass { AVPlayerLayer.self } }
+    func makeUIView(context: Context) -> V { let v = V(), l = v.layer as! AVPlayerLayer; l.videoGravity = .resizeAspectFill; l.player = clip.player; return v }
+    func updateUIView(_ v: V, context: Context) { (v.layer as! AVPlayerLayer).player = clip.player }
+}
+
+struct DetailView: View {
+    @EnvironmentObject var model: TVModel
+    let id: UUID
+    @State private var picture: UIImage?
+    var body: some View {
+        if let v = model.video(id) {
+            HStack(alignment: .top, spacing: 70) {
+                Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary).overlay { if let picture { Image(uiImage: picture).resizable().scaledToFill() } }.clipShape(.rect(cornerRadius: 24)).frame(width: 860)
+                VStack(alignment: .leading, spacing: 28) {
+                    Text(v.title).font(.title2.bold()).lineLimit(3)
+                    Text([Duration.seconds(v.duration).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)), v.summary].joined(separator: " · ")).foregroundStyle(.secondary)
+                    if !v.tags.isEmpty { Text(v.tags.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) }
+                    if !v.available { Label("The drive it's on isn't connected to the Mac.", systemImage: "externaldrive.badge.xmark").foregroundStyle(.orange) }
+                    HStack(spacing: 24) {
+                        Button { model.play(v, at: nil) } label: { Label(v.position.map { "Resume at " + Duration.seconds($0).formatted(.time(pattern: v.duration >= 3600 ? .hourMinuteSecond : .minuteSecond)) } ?? "Play", systemImage: "play.fill") }
+                        if v.position != nil { Button { model.play(v, at: 0) } label: { Label("Start Over", systemImage: "arrow.counterclockwise") } }
+                    }.disabled(!v.available)
+                    HStack(spacing: 6) { ForEach(1...5, id: \.self) { n in Button { model.used(); model.rate(v, n == v.rating ? 0 : n) } label: { Image(systemName: n <= v.rating ? "star.fill" : "star").foregroundStyle(n <= v.rating ? .yellow : .secondary) }.buttonStyle(.borderless).accessibilityLabel("\(n) \(n == 1 ? "star" : "stars")") } }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.task(id: v.poster) { picture = await model.art.picture(v, model) }
+        }
+    }
+}

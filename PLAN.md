@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built and works in simulators; it still has to pass on the two real Apple TVs and a real iPhone, and Convert Audio is still to do.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -172,6 +172,14 @@ The repository is private, so updates are fetched through GitHub's `gh` tool, wh
 | 4. iPhone and iPad | Full players | Works at home |
 | 5. Slow networks | Live conversion and quality control | Watchable over the VPN on cellular |
 | 6. Vision Pro | Native player | Optic ID, playback, and clips work |
+
+**How phase 3 is built**
+
+- Each device has its own key and certificate. The Mac accepts only paired ones (TLS 1.3, both sides checked). Nothing listens until a first device is being paired.
+- The iPhone pairs by scanning a one-time code on the Mac, and the Mac asks before accepting it. An Apple TV shows a code that a paired iPhone scans and signs with Face ID.
+- To open the library for a TV, the iPhone signs with Face ID. If the library is locked, the iPhone also helps the Mac unwrap its key. Neither the iPhone nor the TV ever receives the library key.
+- The TV gets a random pass that ends when it leaves, goes quiet, or the Mac sleeps.
+- Video goes out as short pieces made in memory. The TV app covers its screen before the system saves a picture of it.
 
 The security design gets a separate review after phase 1, before real videos go in.
 

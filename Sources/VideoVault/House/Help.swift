@@ -49,6 +49,7 @@ enum Help {
         switch tab {
         case "Security": "passwords"
         case "Storage": "storage"
+        case "Devices": "devices"
         default: "settings"
         }
     }

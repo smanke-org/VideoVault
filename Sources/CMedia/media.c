@@ -107,7 +107,8 @@ static int frame_samples(AVCodecParameters *c, AVPacket *p) {   /* some formats 
 }
 static void fix_audio(fix *x, AVPacket *p, AVCodecParameters *c, AVRational itb, AVRational otb) {
   int64_t ts = p->pts != AV_NOPTS_VALUE ? p->pts : p->dts; if (ts != AV_NOPTS_VALUE) ts = av_rescale_q(ts, itb, otb);
-  int d = av_get_audio_frame_duration2(c, p->size); if (d <= 0) d = c->frame_size; if (d <= 0) d = c->frame_size = frame_samples(c, p);
+  /* A guess from the bit rate is wrong for Dolby Digital Plus, whose frames say how long they are. */
+  int d = c->codec_id == AV_CODEC_ID_AC3 ? 1536 : c->codec_id == AV_CODEC_ID_EAC3 && p->size > 5 && p->data[0] == 0x0B && p->data[1] == 0x77 ? (p->data[4] >> 6 == 3 ? 6 : (int[]){1, 2, 3, 6}[p->data[4] >> 4 & 3]) * 256 : av_get_audio_frame_duration2(c, p->size); if (d <= 0) d = c->frame_size; if (d <= 0) d = c->frame_size = frame_samples(c, p);
   if (d <= 0) d = (int)av_rescale_q(p->duration, itb, otb); if (d <= 0) d = 1;
   if (!x->seen) { x->next = ts != AV_NOPTS_VALUE ? ts : 0; x->last = INT64_MIN; }
   if (ts != AV_NOPTS_VALUE && llabs(ts - x->next) > c->sample_rate / 50) x->next = ts;   /* a real gap, or a wrong frame length */

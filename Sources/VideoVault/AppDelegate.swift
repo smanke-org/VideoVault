@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         #endif
         guard !AppModel.isTest else { return }
         MenuHub.shared.start(menu: { [weak self] in let m = NSMenu(); self?.menuNeedsUpdate(m); return m }, icon: { Self.icon })
-        AutoUpdater.shared.appBusyReason = { AppModel.shared.queue.isBusy ? "an import is running" : AppModel.shared.isOpen ? "the library is unlocked" : nil }
+        AutoUpdater.shared.appBusyReason = { AppModel.shared.queue.isBusy ? "an import is running" : AppModel.shared.host.isServing ? "a device is connected" : AppModel.shared.isOpen ? "the library is unlocked" : nil }
         AutoUpdater.shared.start(newInstall: AppModel.shared.library.state == .none)
     }
     private static var icon: NSImage? { let i = NSImage(systemSymbolName: "lock.rectangle.stack", accessibilityDescription: "VideoVault"); i?.isTemplate = true; return i }

@@ -22,6 +22,11 @@ import LocalAuthentication
     var libraryID: UUID? { header?.library }
     func forgetFound(_ id: UUID) { found[id] = nil; status[id] = nil; free[id] = nil }
     @Published public private(set) var saveProblem: String?
+    @Published public private(set) var devices: [Device] = []
+    @Published public private(set) var hasPIN = false
+    var pin: String? { catalog.pin }
+    var openParts: (UUID, SymmetricKey, Catalog)? { guard state == .open, let header, let key else { return nil }; return (header.library, key, catalog) }
+    func removePrevious() { try? FileManager.default.removeItem(at: previous) }
 
     let folder: URL, hostID: UUID
     private var header: Header?, key: SymmetricKey?, catalog = Catalog(), found: [UUID: URL] = [:]
@@ -100,7 +105,7 @@ import LocalAuthentication
     }
     private func begin(_ h: Header, _ k: SymmetricKey, _ c: Catalog, emergency: Bool) {
         header = h; key = k; catalog = c
-        if emergency { state = .needsNewPasswords } else { publish(); state = .open; Task { await refreshLocations() } }
+        if emergency { state = .needsNewPasswords } else { publish(); state = .open; writeDeviceFile(); Task { await refreshLocations() } }
     }
 
     public func unlockWithTouchID(_ context: LAContext) async throws {
@@ -111,6 +116,19 @@ import LocalAuthentication
             guard h.library == slot.library else { throw VaultError.touchID("Use your password.") }
             return (h, k, c)
         }.value
+        begin(h, k, c, emergency: false)
+    }
+    /// Opens the library with a paired iPhone's help: `wrap` is what only its protected key could work out.
+    func unlock(device: Data, wrap: Data) async throws {
+        guard state == .locked, wrap.count == 32, let df = readDeviceFile(), let slot = df.slots.first(where: { $0.device == device }) else { throw VaultError.locked }
+        let (u, p) = (file, previous)
+        let (h, k, c) = try await Task.detached { () -> (Header, SymmetricKey, Catalog) in
+            guard let box = try? AES.GCM.SealedBox(combined: slot.sealed), let d = try? AES.GCM.open(box, using: SymmetricKey(data: wrap), authenticating: device) else { throw VaultError.wrongPassword }
+            let k = SymmetricKey(data: d), (h, c) = try (try? LibraryFile.decode(Data(contentsOf: u), key: k)) ?? LibraryFile.decode(Data(contentsOf: p), key: k)
+            return (h, k, c)
+        }.value
+        // The list inside the library decides; the one used while locked could have been changed.
+        guard state == .locked, h.library == df.library, c.devices.contains(where: { $0.id == device && $0.kind == .phone }) else { throw VaultError.wrongPassword }
         begin(h, k, c, emergency: false)
     }
     public static var touchIDAvailable: Bool { TouchIDSlot.isAvailable }
@@ -134,7 +152,7 @@ import LocalAuthentication
     private var lastSync: Task<Void, Never>?
     /// Waits for saving that was still going on when the library locked. Call before quitting.
     public func settle() async { await lastSync?.value; lastSync = nil }
-    private func forget() { key = nil; header = nil; catalog = Catalog(); videos = []; locations = []; lastBatch = nil; backup = nil; backupProgress = nil; found = [:]; status = [:]; free = [:]; state = .locked }
+    private func forget() { key = nil; header = nil; catalog = Catalog(); videos = []; locations = []; lastBatch = nil; backup = nil; devices = []; hasPIN = false; backupProgress = nil; found = [:]; status = [:]; free = [:]; state = .locked }
 
     /// Confirms who is there without reopening anything, for a window locked while an import runs.
     public func check(password: String) async throws {
@@ -167,15 +185,16 @@ import LocalAuthentication
     }
 
     /// After an emergency unlock: a new library key, a new password and new words. Everything set up before stops working,
-    /// including Touch ID and, once pairing exists, every paired device.
+    /// including Touch ID and every paired device.
     public func finishEmergency(password: String, words: [String]) async throws {
         guard state == .needsNewPasswords, var h = header else { throw VaultError.locked }
         guard Passwords.isStrongEnough(password) else { throw VaultError.weakPassword }
         let k = SymmetricKey(size: .bits256), id = h.library, (m, p) = memory, w = words.joined(separator: " ")
         h.slots = try await Task.detached { [try Slot.make(password, kind: .everyday, key: k, library: id, memory: m, passes: p), try Slot.make(w, kind: .emergency, key: k, library: id, memory: m, passes: p)] }.value
         guard state == .needsNewPasswords else { throw VaultError.locked }
-        let old = (header, key); header = h; key = k
-        do { try save() } catch { (header, key) = old; throw error }
+        let old = (header, key, catalog); header = h; key = k; catalog.devices = []; catalog.hostKey = nil; catalog.pin = nil
+        do { try save() } catch { (header, key, catalog) = old; throw error }
+        removeDeviceFiles()
         try? FileManager.default.removeItem(at: previous); removeTouchID(); publish(); state = .open
         await refreshLocations(); await syncNow(); try await finishRestore()
     }
@@ -200,17 +219,17 @@ import LocalAuthentication
         if let here, catalog.backup?.place.id == here { catalog.backup?.place.path = dir.path; catalog.backup?.place.bookmark = try? dir.bookmarkData(); openedBackup = true }
         do { try save() } catch { forget(); refreshState(); throw error }
         try? FileManager.default.removeItem(at: movedFile); removeTouchID()
-        if emergency { state = .needsNewPasswords } else { publish(); state = .open; await refreshLocations(); await syncNow(); try await finishRestore() }
+        if emergency { state = .needsNewPasswords } else { publish(); state = .open; writeDeviceFile(); await refreshLocations(); await syncNow(); try await finishRestore() }
     }
     /// Another Mac is the host now. This Mac's copy is set aside so it can't be used by accident, and never written again.
     private func wasTakenOver() {
-        let fm = FileManager.default; try? fm.removeItem(at: movedFile); try? fm.moveItem(at: file, to: movedFile); try? fm.removeItem(at: previous); removeTouchID()
+        let fm = FileManager.default; try? fm.removeItem(at: movedFile); try? fm.moveItem(at: file, to: movedFile); try? fm.removeItem(at: previous); removeTouchID(); removeDeviceFiles()
         forget(); state = .moved
     }
 
     // MARK: Changes
 
-    private func publish() { videos = catalog.videos; locations = catalog.locations; lastBatch = catalog.lastBatch; backup = catalog.backup }
+    private func publish() { videos = catalog.videos; locations = catalog.locations; lastBatch = catalog.lastBatch; backup = catalog.backup; devices = catalog.devices; hasPIN = catalog.pin != nil }
 
     /// Saves on this Mac first, keeping the last save, then updates the copies in each location.
     private func save() throws {

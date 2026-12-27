@@ -87,3 +87,22 @@ int cm_dec_caption(cm_dec *d, cm_caption *c);
 void cm_caption_free(cm_caption *c);
 /// The ASS header with its styles, or null.
 const char *cm_dec_styles(cm_dec *d);
+
+
+// MARK: Streaming to other devices: short pieces of MP4, made in memory when asked for.
+
+typedef struct { uint8_t *data; int size; } cm_buf;
+void cm_buf_free(cm_buf *b);
+typedef struct {
+  char codec[64];        ///< as playlists name it, or empty when players can't take the track as it is
+  int channels, rate;
+  double start, end;
+} cm_out_track;
+/// What can be sent untouched. `audio` has room for `max` tracks.
+int cm_out_info(cm_io in, char video[64], int *level, cm_out_track *audio, int max, int *naudio);
+/// Untouched packets of the nth track from t0 up to t1. Video has to be cut at keyframes. `init` returns the header alone.
+int cm_out_copy(cm_io in, int kind, int n, int init, double t0, double t1, cm_buf *out);
+/// Converted to HEVC at w by h, upright and with square pixels. `ten` asks for 10 bits, `sdr` for standard range.
+int cm_out_video(cm_io in, int init, double t0, double t1, int w, int h, int64_t bitrate, double fps, int ten, int sdr, cm_buf *out);
+/// Converted to FLAC, or to stereo AAC, for samples s0 up to s1 at `rate`.
+int cm_out_audio(cm_io in, int n, int aac, int channels, int rate, int init, int64_t s0, int64_t s1, cm_buf *out);

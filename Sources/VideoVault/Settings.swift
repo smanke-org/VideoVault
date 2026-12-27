@@ -16,7 +16,7 @@ final class SettingsWindow {
 final class SettingsTabs: NSTabViewController {
     init() {
         super.init(nibName: nil, bundle: nil); tabStyle = .toolbar
-        add("General", "gearshape", GeneralSettings()); add("Security", "lock.shield", SecuritySettings()); add("Storage", "externaldrive", StorageSettings())
+        add("General", "gearshape", GeneralSettings()); add("Security", "lock.shield", SecuritySettings()); add("Storage", "externaldrive", StorageSettings()); add("Devices", "appletv", DeviceSettings())
     }
     required init?(coder: NSCoder) { fatalError() }
     private func add(_ title: String, _ symbol: String, _ view: some View) {

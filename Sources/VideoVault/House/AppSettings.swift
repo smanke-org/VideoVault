@@ -16,7 +16,7 @@ final class AppSettings {
     }()
 
     enum Key {
-        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid"
+        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress"
     }
 
     /// "Ask before quitting" in General.
@@ -30,7 +30,9 @@ final class AppSettings {
     var importTo: UUID? { didSet { defaults.set(importTo?.uuidString, forKey: Key.importTo) } }
 
     /// Whether pointing at a video plays its clip. A video can have its own choice.
-    var playClips: Bool { didSet { defaults.set(playClips, forKey: Key.clips) } }
+    var playClips: Bool { didSet { defaults.set(playClips, forKey: Key.clips); AppModel.shared.host.playClips = playClips } }
+    var serveDevices: Bool { didSet { defaults.set(serveDevices, forKey: Key.serve); AppModel.shared.applyHost() } }
+    var extraAddress: String { didSet { defaults.set(extraAddress, forKey: Key.address); AppModel.shared.host.extraAddress = extraAddress } }
     var volume: Float { didSet { defaults.set(volume, forKey: Key.volume) } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: Key.grid) } }
 
@@ -52,10 +54,11 @@ final class AppSettings {
     }
 
     private init() {
-        defaults.register(defaults: [Key.confirmQuit: true, Key.autoLock: 10, Key.clips: true, Key.volume: 1.0, Key.grid: true])
+        defaults.register(defaults: [Key.confirmQuit: true, Key.autoLock: 10, Key.clips: true, Key.volume: 1.0, Key.grid: true, Key.serve: true])
         confirmQuit = defaults.bool(forKey: Key.confirmQuit)
         autoLockMinutes = defaults.integer(forKey: Key.autoLock)
         importTo = defaults.string(forKey: Key.importTo).flatMap(UUID.init)
+        serveDevices = defaults.bool(forKey: Key.serve); extraAddress = defaults.string(forKey: Key.address) ?? ""
         playClips = defaults.bool(forKey: Key.clips); volume = defaults.float(forKey: Key.volume); showGrid = defaults.bool(forKey: Key.grid)
         showInDock = AppPresence.showInDock
         showInMenuBar = AppPresence.showInMenuBar

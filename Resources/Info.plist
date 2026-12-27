@@ -34,6 +34,12 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Steve Manke. All rights reserved.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_vvlink._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>VideoVault plays your library on your own paired Apple TVs and iPhone.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>VideoVault imports videos from this network drive and keeps encrypted ones on it.</string>
 	<key>NSPrincipalClass</key>

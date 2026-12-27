@@ -1,0 +1,23 @@
+#!/usr/bin/env swift
+// Makes the iPhone and Apple TV icons in the Mac icon's colors: swift Tools/device_icons.swift
+import AppKit
+let root = "Devices", colors = [NSColor(srgbRed: 0.46, green: 0.42, blue: 0.86, alpha: 1).cgColor, NSColor(srgbRed: 0.13, green: 0.10, blue: 0.38, alpha: 1).cgColor] as CFArray
+func draw(_ w: Int, _ h: Int, back: Bool, front: Bool, _ path: String) {
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: (back ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue)!
+    if back { c.drawLinearGradient(CGGradient(colorsSpace: nil, colors: colors, locations: [0, 1])!, start: CGPoint(x: 0, y: h), end: CGPoint(x: w, y: 0), options: []) }
+    if front {
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false); let s = CGFloat(min(w, h)), f = NSFont.systemFont(ofSize: s * 0.58, weight: .bold)
+        let t = NSAttributedString(string: "Vv", attributes: [.font: f, .foregroundColor: NSColor.white]), z = t.size(); t.draw(at: NSPoint(x: (CGFloat(w) - z.width) / 2, y: CGFloat(h) / 2 - f.capHeight / 2 + f.descender)); NSGraphicsContext.current = nil
+    }
+    try! FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try! NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+}
+func json(_ dir: String, _ o: [String: Any]) { try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true); var x = o; x["info"] = ["author": "xcode", "version": 1]; try! JSONSerialization.data(withJSONObject: x, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: dir + "/Contents.json")) }
+let ph = root + "/Phone/Assets.xcassets"; json(ph, [:]); json(ph + "/AppIcon.appiconset", ["images": [["idiom": "universal", "platform": "ios", "size": "1024x1024", "filename": "icon.png"]]]); draw(1024, 1024, back: true, front: true, ph + "/AppIcon.appiconset/icon.png")
+let tv = root + "/TV/Assets.xcassets", b = tv + "/App Icon & Top Shelf Image.brandassets"; json(tv, [:])
+json(b, ["assets": [["filename": "App Icon - App Store.imagestack", "idiom": "tv", "role": "primary-app-icon", "size": "1280x768"], ["filename": "App Icon.imagestack", "idiom": "tv", "role": "primary-app-icon", "size": "400x240"], ["filename": "Top Shelf Image Wide.imageset", "idiom": "tv", "role": "top-shelf-image-wide", "size": "2320x720"], ["filename": "Top Shelf Image.imageset", "idiom": "tv", "role": "top-shelf-image", "size": "1920x720"]]])
+for (n, w, h, scales) in [("App Icon", 400, 240, [1, 2]), ("App Icon - App Store", 1280, 768, [1])] {
+    let s = "\(b)/\(n).imagestack"; json(s, ["layers": [["filename": "Front.imagestacklayer"], ["filename": "Back.imagestacklayer"]]])
+    for l in ["Front", "Back"] { json("\(s)/\(l).imagestacklayer", [:]); let d = "\(s)/\(l).imagestacklayer/Content.imageset"; json(d, ["images": scales.map { ["idiom": "tv", "scale": "\($0)x", "filename": "\($0).png"] }]); for k in scales { draw(w * k, h * k, back: l == "Back", front: l == "Front", "\(d)/\(k).png") } }
+}
+for (n, w) in [("Top Shelf Image", 1920), ("Top Shelf Image Wide", 2320)] { let d = "\(b)/\(n).imageset"; json(d, ["images": [1, 2].map { ["idiom": "tv", "scale": "\($0)x", "filename": "\($0).png"] }]); for k in [1, 2] { draw(w * k, 720 * k, back: true, front: true, "\(d)/\(k).png") } }

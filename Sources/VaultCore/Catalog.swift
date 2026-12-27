@@ -59,7 +59,10 @@ public struct Location: Codable, Hashable, Identifiable, Sendable {
 
 public struct Backup: Codable, Hashable, Sendable { public var place: Location, last: Date? }
 
-struct Catalog: Codable { var created = Date(), videos: [Video] = [], locations: [Location] = [], lastBatch: UUID?, backup: Backup? }
+struct Catalog: Codable { var created = Date(), videos: [Video] = [], locations: [Location] = [], lastBatch: UUID?, backup: Backup?
+    @Added var devices: [Device] = []
+    var hostKey: Data?, pin: String?
+}
 
 /// The readable part of a library file: how to unlock it, and which Mac owns it. No names, titles or counts.
 struct Header: Codable, Equatable {

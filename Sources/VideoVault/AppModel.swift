@@ -8,7 +8,7 @@ final class AppModel: ObservableObject {
     static let isTest = !(ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_DIR"] ?? "").isEmpty
     static let shared = AppModel()
 
-    let library: Library, queue: ImportQueue
+    let library: Library, queue: ImportQueue, host: RemoteHost
     /// The window is locked while an import still has the library open behind it.
     @Published private(set) var isCovered = false
     @Published var problem: String?
@@ -21,7 +21,7 @@ final class AppModel: ObservableObject {
     @Published var editingTags = false
     let art = ArtStore()
 
-    private var lastUse = Date(), watchers: Set<AnyCancellable> = [], timer: Timer?, monitor: Any?
+    private var coveredBeats = 0, lastUse = Date(), watchers: Set<AnyCancellable> = [], timer: Timer?, monitor: Any?
 
     private init() {
         do {
@@ -29,23 +29,30 @@ final class AppModel: ObservableObject {
         } catch {
             let a = NSAlert(); a.messageText = "VideoVault can't open its folder"; a.informativeText = error.localizedDescription; a.runModal(); exit(1)
         }
-        queue = ImportQueue(library)
+        queue = ImportQueue(library); host = RemoteHost(library, port: UInt16(ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_PORT"] ?? "") ?? RemoteHost.defaultPort)
         library.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
         queue.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
+        host.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
     }
 
+    /// Brings serving in line with the settings.
+    func applyHost() { let s = AppSettings.shared; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !Self.isTest || ProcessInfo.processInfo.environment["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices { host.stop() } }
+
     func start() {
+        // An iPhone can open the library for a TV. This Mac's own window stays locked.
+        host.willOpen = { [weak self] in self?.isCovered = $0 }; applyHost()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in self?.lastUse = Date(); return e }
         let ws = NSWorkspace.shared.notificationCenter
-        for n in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] { ws.publisher(for: n).sink { [weak self] _ in self?.lock() }.store(in: &watchers) }
+        ws.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in self?.host.endAll(); self?.lock() }.store(in: &watchers)
+        for n in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] { ws.publisher(for: n).sink { [weak self] _ in self?.lock() }.store(in: &watchers) }
         DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked")).receive(on: RunLoop.main).sink { [weak self] _ in self?.lock() }.store(in: &watchers)
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] { ws.publisher(for: n).sink { [weak self] _ in Task { await self?.library.refreshLocations() } }.store(in: &watchers) }
         var beats = 0
         timer = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated {
-            guard let self else { return }; beats += 1
+            guard let self else { return }; beats += 1; self.coveredBeats = self.isCovered ? self.coveredBeats + 1 : 0
             let limit = AppSettings.shared.autoLockMinutes
             if limit > 0, self.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { self.lock() }
-            if self.isCovered, !self.queue.isBusy { self.isCovered = false; self.library.lock() }
+            if self.isCovered, !self.queue.isBusy, !self.host.isServing, self.coveredBeats > 1 { self.isCovered = false; self.library.lock() }
             if self.player?.isPlaying == true { self.lastUse = Date(); if beats % 6 == 0 { self.saveHistory() } }
             self.background()
             if beats % 3 == 0 { Task { await self.library.refreshLocations() } }
@@ -59,7 +66,7 @@ final class AppModel: ObservableObject {
         guard library.state == .open || library.state == .needsNewPasswords else { return }
         for w in NSApp.windows { if let s = w.attachedSheet { w.endSheet(s) } }
         problem = nil; closePlayer(); art.clear(); selection = []; editingTags = false; library.stopArtwork()
-        if queue.isBusy { isCovered = true } else { queue.clearFinished(); library.lock() }
+        if queue.isBusy || host.isServing { isCovered = true } else { queue.clearFinished(); library.lock() }
     }
     func unlock(password: String) async throws {
         if isCovered { try await library.check(password: password); isCovered = false } else { try await library.unlock(password: password) }
@@ -147,7 +154,7 @@ final class AppModel: ObservableObject {
     func attempt(_ f: @escaping () async throws -> Void) { Task { do { try await f() } catch { problem = error.localizedDescription } } }
 
     /// Stops cleanly: the unfinished copy is removed and saves are finished.
-    func shutDown() async { queue.cancelAll(); await queue.finish(); if library.state == .open { await library.syncNow() }; library.lock(); await library.settle() }
+    func shutDown() async { host.stop(); queue.cancelAll(); await queue.finish(); if library.state == .open { await library.syncNow() }; library.lock(); await library.settle() }
 }
 
 /// Pictures shown in the window, kept in memory only and dropped when the library locks.
