@@ -19,8 +19,8 @@ import LocalAuthentication
     }
     func play() async {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        log("4K HEVC hardware \(VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) HDR \(AVPlayer.eligibleForHDRPlayback)")
-        let item = AVPlayerItem(url: URL(string: env["URL"] ?? base + "master.m3u8")!), p = AVPlayer(playerItem: item), t = Date(); player = p; p.volume = 0.2; p.play()
+        log("display gamut \(UIScreen.main.traitCollection.displayGamut.rawValue) EDR \(UIScreen.main.potentialEDRHeadroom)"); log("4K HEVC hardware \(VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) HDR \(AVPlayer.eligibleForHDRPlayback)")
+        let item = AVPlayerItem(url: URL(string: env["URL"] ?? base + (env["PLAYLIST"] ?? "master.m3u8"))!), p = AVPlayer(playerItem: item), t = Date(); player = p; p.volume = 0.2; p.play()
         while item.status == .unknown || p.timeControlStatus != .playing { if item.status == .failed { return log("FAILED \(String(describing: item.error))") }; if -t.timeIntervalSinceNow > 30 { return log("FAILED no start in 30s") }; try? await Task.sleep(nanoseconds: 10_000_000) }
         log(String(format: "started in %.2fs", -t.timeIntervalSinceNow))
         for n in 0..<8 { try? await Task.sleep(nanoseconds: 3_000_000_000); let e = item.accessLog()?.events.last
