@@ -21,7 +21,10 @@ import SwiftUI
     private let began = Date(); private var watched = 0.0, last = 0.0, lastReport = Date(), ticks: Any?, watches: [NSKeyValueObservation] = [], ended: NSObjectProtocol?, closed = false, start: Double
 
     init(_ v: RemoteVideo, at: Double, model: LibraryModel) {
-        video = v; self.model = model; start = at; rating = v.rating; player.allowsExternalPlayback = false
+        #if !os(visionOS)
+        player.allowsExternalPlayback = false
+        #endif
+        video = v; self.model = model; start = at; rating = v.rating
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
         watches.append(player.observe(\.timeControlStatus) { [weak self] p, _ in let s = p.timeControlStatus; Task { @MainActor in self?.paused = s == .paused; self?.waiting = s == .waitingToPlayAtSpecifiedRate; if s == .paused { self?.report() } } })
         beat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }

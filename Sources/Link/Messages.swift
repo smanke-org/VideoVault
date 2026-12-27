@@ -6,9 +6,21 @@ import Foundation
 /// Shown as a code on the Mac, scanned by the iPhone. The secret works once, for a few minutes.
 public struct HostCode: Codable, Equatable { public var v = 1, hosts: [String], port: UInt16, id: Data, secret: Data
     public init(hosts: [String], port: UInt16, id: Data, secret: Data) { self.hosts = hosts; self.port = port; self.id = id; self.secret = secret } }
+/// The same code for a device without a camera to scan it: twelve characters to type. The secret is made from them.
+public enum TypedCode {
+    private static let letters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")   // no I, O, 0 or 1
+    public static func new() -> String { String((0..<12).map { _ in letters.randomElement()! }) }   // the system's secure generator, 60 bits
+    public static func shown(_ s: String) -> String { stride(from: 0, to: s.count, by: 4).map { String(s.dropFirst($0).prefix(4)) }.joined(separator: "-") }
+    /// What was typed, without dashes and spaces, or nil while it can't be a code.
+    public static func read(_ s: String) -> String? { let c = s.uppercased().filter { !$0.isWhitespace && $0 != "-" && $0 != "–" && $0 != "—" }; return c.count == 12 && c.allSatisfy(letters.contains) ? c : nil }
+    public static func secret(_ s: String) -> Data { HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(s.utf8)), info: Data("VideoVault typed code".utf8), outputByteCount: 16).withUnsafeBytes { Data($0) } }
+}
 /// Shown as a code on the TV, scanned by a paired iPhone.
-public struct TVCode: Codable, Equatable { public var v = 1, name: String, id: Data, secret: Data
-    public init(name: String, id: Data, secret: Data) { self.name = name; self.id = id; self.secret = secret } }
+/// `hosts` and `port` are where the TV itself listens, so the iPhone can tell it which Mac it now belongs to.
+public struct TVCode: Codable, Equatable { public var v = 1, name: String, id: Data, secret: Data, hosts: [String]?, port: UInt16?
+    public init(name: String, id: Data, secret: Data, hosts: [String]? = nil, port: UInt16? = nil) { self.name = name; self.id = id; self.secret = secret; self.hosts = hosts; self.port = port } }
+/// What the iPhone tells a TV it just added. Only someone who saw the TV's code can make the proof.
+public struct TVTold: Codable { public var mac: Paired, proof: Data; public init(mac: Paired, proof: Data) { self.mac = mac; self.proof = proof } }
 public enum LinkCode {
     public static func text<T: Encodable>(_ c: T, _ kind: String) -> String { "videovault:\(kind):" + ((try? JSONEncoder().encode(c)) ?? Data()).base64EncodedString() }
     public static func read<T: Decodable>(_ s: String, _ kind: String) -> T? { s.hasPrefix("videovault:\(kind):") ? Data(base64Encoded: String(s.dropFirst(12 + kind.count))).flatMap { try? JSONDecoder().decode(T.self, from: $0) } : nil }
@@ -19,7 +31,8 @@ public struct PhonePairing: Codable { public var name: String, approve: Data, un
     public init(name: String, approve: Data, unlock: Data, proof: Data) { self.name = name; self.approve = approve; self.unlock = unlock; self.proof = proof } }
 public struct TVPairing: Codable { public var code: TVCode, signature: Data; public init(code: TVCode, signature: Data) { self.code = code; self.signature = signature } }
 public struct TVClaim: Codable { public var proof: Data, port: UInt16, hosts: [String]; public init(proof: Data, port: UInt16, hosts: [String]) { self.proof = proof; self.port = port; self.hosts = hosts } }
-public struct UnlockTicket: Codable, Sendable { public var id: UUID; public init(id: UUID) { self.id = id } }
+/// `pin` says whether a PIN would work now, so a TV offers one only then.
+public struct UnlockTicket: Codable, Sendable { public var id: UUID, pin: Bool?; public init(id: UUID, pin: Bool? = nil) { self.id = id; self.pin = pin } }
 public struct UnlockResult: Codable, Sendable { public var token: String?, denied = false; public init(token: String? = nil, denied: Bool = false) { self.token = token; self.denied = denied } }
 public struct Waiting: Codable, Sendable {
     public struct Ask: Codable, Identifiable, Hashable, Sendable { public var id: UUID, name: String, device: Data, at: Date; public init(id: UUID, name: String, device: Data, at: Date) { self.id = id; self.name = name; self.device = device; self.at = at } }
@@ -38,6 +51,7 @@ public enum LinkProof {
     public static func check(_ secret: Data, host: Data, device: Data, approve: Data, unlock: Data) -> String { let n = mac(secret, "check", [host, device, approve, unlock]).prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } % 1_000_000, s = String(format: "%06d", Int(n)); return s.prefix(3) + " " + s.suffix(3) }
     /// The Mac proves to a TV that the iPhone passed on the TV's code.
     public static func host(_ secret: Data, host: Data, tv: Data) -> Data { mac(secret, "host", [host, tv]) }
+    public static func told(_ secret: Data, _ p: Paired, tv: Data) -> Data { mac(secret, "told", [p.host, tv, Data("\(p.port)".utf8)] + p.hosts.map { Data($0.utf8) }) }
     public static func matches(_ a: Data, _ b: Data) -> Bool { a.count == b.count && zip(a, b).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0 }
 
     public static func approval(host: Data, tv: Data, request: UUID, allow: Bool) -> Data { Data("videovault-unlock|\(host.base64EncodedString())|\(tv.base64EncodedString())|\(request.uuidString)|\(allow)".utf8) }

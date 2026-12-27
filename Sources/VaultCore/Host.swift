@@ -17,6 +17,8 @@ import UniformTypeIdentifiers
     @Published public private(set) var sessions: [Session] = []
     /// The code on screen for an iPhone to scan, while pairing.
     @Published public private(set) var code: HostCode?
+    public private(set) var typedCode = ""
+    private var beats = 0
     /// An iPhone that scanned the code and waits for a yes here.
     @Published public private(set) var newPhone: NewPhone?
     @Published public private(set) var lastPaired: String?
@@ -99,9 +101,9 @@ import UniformTypeIdentifiers
     private func refreshTrust() { trust.set(Set(library.state == .open ? library.devices.map(\.id) : library.readDeviceFile()?.devices.map(\.id) ?? []), open: isPairing) }
     private func device(_ id: Data) -> Device? { (library.state == .open ? library.devices : library.readDeviceFile()?.devices ?? []).first { $0.id == id } }
     private func tidy() {
-        let now = Date()
+        let now = Date(); beats += 1; if isPairing, beats % 3 == 0 { advertise(again: true) }
         if code != nil, now > codeEnds, newPhone == nil { cancelPairing() }
-        if let t = tv, now > t.ends { tv = nil; listener?.service = nil; refreshTrust() }
+        if let t = tv, now > t.ends { tv = nil; refreshTrust(); advertise() }
         asks = asks.filter { now.timeIntervalSince($0.value.ask.at) < 180 }
         // A device that went quiet has left; it has to be let in again.
         for s in sessions where now.timeIntervalSince(s.seen) > 150 || now.timeIntervalSince(s.used) > 45 * 60 { end(s.id) }   // checking for changes doesn't count as use
@@ -117,30 +119,26 @@ import UniformTypeIdentifiers
 
     /// Every address a device could reach this Mac by, VPN included.
     public nonisolated static func addresses(_ extra: String = "") -> [String] {
-        var out: [String] = [], p: UnsafeMutablePointer<ifaddrs>?; guard getifaddrs(&p) == 0 else { return out }; defer { freeifaddrs(p) }
-        var c = p; while let i = c { c = i.pointee.ifa_next
-            guard let a = i.pointee.ifa_addr, a.pointee.sa_family == UInt8(AF_INET), i.pointee.ifa_flags & UInt32(IFF_LOOPBACK) == 0, i.pointee.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
-            var h = [CChar](repeating: 0, count: 64); if getnameinfo(a, socklen_t(a.pointee.sa_len), &h, 64, nil, 0, NI_NUMERICHOST) == 0 { let s = String(cString: h); if !s.hasPrefix("169.254."), !out.contains(s) { out.append(s) } } }
-        var n = [CChar](repeating: 0, count: 256); if gethostname(&n, 256) == 0 { let s = String(cString: n); if s.hasSuffix(".local") { out.append(s) } }
+        var out = LinkAddress.all(); var n = [CChar](repeating: 0, count: 256); if gethostname(&n, 256) == 0 { let s = String(cString: n); if s.hasSuffix(".local") { out.append(s) } }
         let e = extra.trimmingCharacters(in: .whitespaces); if !e.isEmpty { out.append(e) }; return out
     }
     public func startPairing() throws {
         guard library.state == .open else { throw VaultError.locked }; lastPaired = nil
         guard let id = try library.hostIdentity() else { throw VaultError.locked }
-        code = HostCode(hosts: Self.addresses(extraAddress), port: port, id: id.id, secret: randomBytes(16)); codeEnds = Date().addingTimeInterval(300)
+        let typed = TypedCode.new(); code = HostCode(hosts: Self.addresses(extraAddress), port: port, id: id.id, secret: TypedCode.secret(typed)); typedCode = typed; codeEnds = Date().addingTimeInterval(300)
         if let m = me, m.id != id.id { listener?.cancel(); listener = nil; me = nil }
-        if !isOn { start() } else { listen() }; refreshTrust()
+        if !isOn { start() } else { listen() }; refreshTrust(); advertise()
     }
-    public func cancelPairing() { code = nil; answerPhone(false); refreshTrust() }
+    public func cancelPairing() { code = nil; answerPhone(false); refreshTrust(); advertise() }
     public func answerPhone(_ yes: Bool) { newPhone = nil; let a = phoneAnswer; phoneAnswer = nil; a?.resume(returning: yes) }
 
     private func pairPhone(_ id: Data, _ b: PhonePairing) async throws -> Data {
         guard let c = code, let me, Date() < codeEnds, newPhone == nil, library.state == .open, b.approve.count == 65, b.unlock.count == 65, LinkProof.matches(b.proof, LinkProof.phone(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock)),
               (try? P256.Signing.PublicKey(x963Representation: b.approve)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: b.unlock)) != nil else { throw LinkError.refused("That code is no longer valid. Show a new one on the Mac.") }
         let d = Device(id: id, name: Self.tidyName(b.name, "iPhone"), kind: .phone, approve: b.approve, unlock: b.unlock)
-        code = nil   // used up
+        code = nil; advertise()   // used up
         let yes = await withCheckedContinuation { k in phoneAnswer = k; newPhone = NewPhone(name: d.name, check: LinkProof.check(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock), device: d); Task { try? await Task.sleep(for: .seconds(120)); if self.newPhone?.device.id == id { self.answerPhone(false) } } }
-        guard yes, library.state == .open else { refreshTrust(); throw LinkError.refused("The Mac didn't accept this iPhone.") }
+        guard yes, library.state == .open else { refreshTrust(); throw LinkError.refused("The Mac didn't accept this device.") }
         try library.addDevice(d); lastPaired = d.name; refreshTrust(); return try JSONEncoder().encode(hello())
     }
     private func pairTV(_ from: Device, _ b: TVPairing) throws {
@@ -149,8 +147,11 @@ import UniformTypeIdentifiers
         guard device(b.code.id)?.kind != .phone else { throw LinkError.refused("That isn't an Apple TV.") }
         try library.addDevice(Device(id: b.code.id, name: Self.tidyName(b.code.name, "Apple TV"), kind: .tv))
         // The TV doesn't know this Mac yet, so it can be found for two minutes. The name says nothing.
-        tv = (b.code, Date().addingTimeInterval(120)); refreshTrust(); listener?.service = .init(name: UUID().uuidString, type: "_vvlink._tcp"); lastPaired = Self.tidyName(b.code.name, "Apple TV")
+        tv = (b.code, Date().addingTimeInterval(120)); refreshTrust(); advertise(); lastPaired = Self.tidyName(b.code.name, "Apple TV")
     }
+    /// Only while something is being paired can this Mac be found on the network, under a name that says nothing.
+    /// Announced again now and then: the first time, macOS asks the owner about the local network, and what was announced before the answer is lost.
+    private func advertise(again: Bool = false) { let on = isPairing; if again, on { listener?.service = nil }; if on, listener?.service == nil { listener?.service = .init(name: UUID().uuidString, type: "_vvlink._tcp") } else if !on, listener?.service != nil { listener?.service = nil } }
     private static func tidyName(_ s: String, _ none: String) -> String { let t = String(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }).trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? none : String(t.prefix(60)) }
 
     // MARK: Unlocking
@@ -214,6 +215,8 @@ import UniformTypeIdentifiers
         let ok = ("application/json", Data("{}".utf8)), p = r.path.split(separator: "/").map(String.init)
         guard let d = device(id) else {   // not paired: only these two, and only while pairing
             if r.path == "/pair/phone" { return ("application/json", try await pairPhone(id, body(r))) }
+            // A device whose code was typed doesn't know which Mac it's for. The proof only helps someone who has the code.
+            if r.path == "/pair/find", let c = code, let me, Date() < codeEnds, newPhone == nil { return try json(TVClaim(proof: LinkProof.host(c.secret, host: me.id, tv: id), port: port, hosts: Self.addresses(extraAddress))) }
             return nil
         }
         if r.path == "/hello" { return try json(hello()) }
@@ -226,9 +229,9 @@ import UniformTypeIdentifiers
             return try json(TVClaim(proof: LinkProof.host(t.code.secret, host: me.id, tv: id), port: port, hosts: Self.addresses(extraAddress)))
         // An iPhone asks for itself the same way, and only its own signature lets it in.
         case (.tv, "unlock"), (.phone, "unlock"):
-            if tv?.code.id == id { tv = nil; listener?.service = nil; refreshTrust() }
+            if tv?.code.id == id { tv = nil; refreshTrust(); advertise() }
             if p.last == "ask" {
-                asks = asks.filter { $0.value.ask.device != id }; let a = Waiting.Ask(id: UUID(), name: d.name, device: id, at: Date()); asks[a.id] = Ask(ask: a); return try json(UnlockTicket(id: a.id))
+                asks = asks.filter { $0.value.ask.device != id }; let a = Waiting.Ask(id: UUID(), name: d.name, device: id, at: Date()); asks[a.id] = Ask(ask: a); return try json(UnlockTicket(id: a.id, pin: d.kind == .tv && library.state == .open && pinAllowed() && library.pin != nil && d.wrongPINs < 5))
             }
             if p.last == "pin", d.kind == .tv { let e: PINEntry = try body(r); return try json(pin(d, e.pin)) }
             guard p.count == 3, p[1] == "result", let i = UUID(uuidString: p[2]), let a = asks[i], a.ask.device == id else { throw LinkError.refused("That request has ended.") }

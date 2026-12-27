@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and an iPhone is paired. Phase 4, the iPhone and iPad player, and phase 5, slow networks, are built. Real use over the VPN on cellular still has to be tried.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and an iPhone is paired. Phase 4, the iPhone and iPad player, phase 5, slow networks, and phase 6, Vision Pro, are built. The Vision Pro app has only run in the simulator. Real use over the VPN on cellular still has to be tried.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -74,9 +74,9 @@ Files used while the library is locked (paired devices, the host's own key, Touc
 | Mac | Touch ID | Everyday password |
 | iPhone, iPad | Face ID or Touch ID | None: pair it again from the Mac |
 | Vision Pro | Optic ID | Everyday password |
-| Apple TV | Approve on iPhone with Face ID | PIN, with limited attempts |
+| Apple TV | Approve on iPhone with Face ID | Optional PIN, with limited attempts, offered only when one is set |
 
-- Pairing: scan a code shown on the host, then approve on the host. The Apple TV shows a code to scan with the iPhone.
+- Pairing: scan a code shown on the host, or type it on a Vision Pro, then approve on the host. The Apple TV shows a code to scan with the iPhone.
 - Locks on sleep, when leaving the app, and after a set idle time. Playback does not count as idle.
 - Adding a new face or fingerprint to a device requires the password again.
 - Contents are hidden in the app switcher. No titles in Spotlight, notifications, the Lock Screen, or logs.
@@ -201,6 +201,15 @@ The repository is private, so updates are fetched through GitHub's `gh` tool, wh
 - Measured in simulators with a 65 Mbps 4K HDR film: at 6 Mbps it starts in 2.6 seconds and settles at 480p; at 1.5 Mbps it starts in 5 seconds at 360p. No stalls. A 15-second outage recovers by itself.
 
 The security design gets a separate review after phase 1, before real videos go in.
+
+**How phase 6 is built**
+
+- **One app, two platforms:** the Vision Pro app uses the iPhone app's code for pairing, Optic ID and the library, with the iPad's sidebar layout. Only the player and the pairing screen are its own.
+- **Player:** the system's own, so a video can fill a window or play in an environment. Its Options tab has quality, subtitles, sound, rating and the library picture. Subtitles and messages are drawn over the picture inside it, because the system shows the video in a place of its own.
+- **Adding an Apple TV:** its code also says where the TV listens, so the iPhone that scans it tells the TV which Mac it belongs to, with a proof made from the code's secret. Before, the TV had to find the Mac on the network itself, and stayed unpaired when macOS didn't let the Mac announce itself. It still looks, as a fallback.
+- **Typed code:** apps can't use a Vision Pro's cameras to scan. The Mac also shows its code as twelve characters (60 bits), and the pairing secret is made from them. The Vision Pro finds the Mac on the network, and only the Mac showing that code can prove it. The number on both screens and the yes on the Mac work as on an iPhone. The Mac can be found only while something is being paired.
+- **Apple TV unlock:** the lock screen offers a PIN only if one is set and would work. Notify My iPhone uses tvOS's own list of nearby iPhones, and the one picked gets a notification that opens VideoVault. Only the request's number is sent. The answer still goes through the Mac, signed with Face ID. tvOS requires both apps to share an identifier, so the Apple TV app now uses the iPhone app's, and carries its pairing over from the old one.
+- **Tested in the simulator:** a Vision Pro pairs with the typed code, opens the library with Optic ID, and plays 4K HDR, with jumps of 0.6 seconds or less. Notify My iPhone can only be tried on real devices.
 
 ## 11. Main risks
 

@@ -1,5 +1,6 @@
 import AVFoundation
 import LocalAuthentication
+import Network
 import SwiftUI
 
 @MainActor final class PhoneModel: LibraryModel {
@@ -11,27 +12,41 @@ import SwiftUI
     @Published var scan: Scan?
     @Published var busy: String?
     @Published var tv: TVCode?
-    private var poll: Task<Void, Never>?, left: Date?, asked = false
+    private var poll: Task<Void, Never>?, left: Date?, asked = false, wanted: UUID?
+    #if !os(visionOS)
+    private let nudges = NudgeListener()
+    #endif
 
     func start() {
         if Debug.env("VV_RESET") != nil { Store.reset() }
         do { me = try Store.identity() } catch { note = error.localizedDescription; return }
         if var p = Store.paired, let me { if let x = Debug.env("VV_PORT").flatMap(UInt16.init) { p.port = x; p.hosts = ["127.0.0.1"] }; link = p.link(me); isPaired = true }
-        if let c = Debug.env("VV_SCAN") { scanned(c) }
+        if let c = Debug.env("VV_SCAN"), !c.isEmpty { scanned(c) }
+        if let t = Debug.env("VV_TYPED"), !t.isEmpty { typed(t) }
+        if let n = Debug.env("VV_NUDGE") { if n == "first" { wanted = UUID() } }
     }
     func resume() {
         if let l = left { left = nil; asked = false; if isOpen { if -l.timeIntervalSinceNow > 60 { closed(nil) } else { reconnect() } } }
+        #if !os(visionOS)
+        // An Apple TV sent its request here: show it and ask for Face ID right away.
+        nudges.start { [weak self] id in Debug.log("NUDGED"); self?.wanted = id; Task { try? await Task.sleep(for: .seconds(10)); if self?.wanted == id { self?.wanted = nil } } }
+        #endif
         poll?.cancel(); poll = Task { while !Task.isCancelled { await check(); try? await Task.sleep(for: .milliseconds(1500)) } }
     }
     /// The app went away. Back within a minute, the library is still open; after that it has to be opened again.
-    func pause() { poll?.cancel(); poll = nil; waiting = nil; scan = nil; good = nil; left = Date(); playing?.player.pause() }
+    func pause() {
+        #if !os(visionOS)
+        nudges.stop()
+        #endif
+        wanted = nil; poll?.cancel(); poll = nil; waiting = nil; scan = nil; good = nil; left = Date(); playing?.player.pause() }
     private func check() async {
         guard let link, busy == nil else { return }
         do {
             let w: Waiting = try await link.call("/waiting"); if waiting == nil || waiting?.asks != w.asks || waiting?.ephemeral != w.ephemeral { waiting = w }
             if note != nil, tv == nil, !isOpen, asked == false { note = nil }
+            if let id = wanted, busy == nil, let a = others.first(where: { $0.id == id || Debug.env("VV_NUDGE") != nil }) { wanted = nil; answer(a, true); return }
             // Opening the app is asking to see the library, unless an Apple TV is waiting for an answer.
-            if !isOpen, !asked, others.isEmpty, busy == nil, Debug.env("VV_AUTO") == nil { open() }
+            if !isOpen, !asked, others.isEmpty, wanted == nil, busy == nil, Debug.env("VV_AUTO") == nil { open() }
         } catch { if !Task.isCancelled, !isOpen { waiting = nil; note = error.localizedDescription } }
         #if DEBUG
         if Debug.env("VV_AUTO") != nil, let a = others.first { answer(a, true) }
@@ -46,6 +61,11 @@ import SwiftUI
     func lock() { asked = true; closed(nil) }
     override func closed(_ why: String?) { super.closed(why); isOpen = false }
 
+    /// The Mac's code typed in, for a device that can't scan it.
+    func typed(_ s: String) {
+        note = nil; good = nil; guard let me, let c = TypedCode.read(s) else { note = "That isn't a complete code."; return }
+        run("Looking for your Mac…") { [self] in try await FaceKeysCheck.available(); let h = try await PhoneLink.find(c, me: me, at: Debug.env("VV_PORT").flatMap(NWEndpoint.Port.init).map { .hostPort(host: "127.0.0.1", port: $0) }); busy = Self.compare; try await pairing(h) }
+    }
     func scanned(_ s: String) {
         scan = nil; note = nil; good = nil
         if let c: HostCode = LinkCode.read(s, "host") { pair(c) }
@@ -53,16 +73,17 @@ import SwiftUI
         else { note = "That isn't a VideoVault code." }
     }
     private func run(_ what: String, _ f: @escaping () async throws -> Void) { guard busy == nil else { return }; busy = what; note = nil; good = nil; Task { do { try await f() } catch LAError.userCancel { } catch LAError.appCancel { } catch LAError.systemCancel { } catch { note = error.localizedDescription; Debug.log("ERROR \(error)") }; busy = nil } }
-    private func pair(_ c: HostCode) {
-        run("Compare this number with the one on the Mac, then click Pair there.") { [self] in
-            guard let me else { return }; _ = try await FaceKeysCheck.available(); try FaceKeys.make()
-            let k = try FaceKeys(); check = PhoneLink.check(c, me: me, keys: k); defer { check = nil }
-            let p = try await PhoneLink.pair(c, me: me, name: UIDevice.current.name, keys: k); Store.paired = p; link = p.link(me); isPaired = true; good = nil; Debug.log("PAIRED")
-        }
+    private static let compare = "Compare this number with the one on the Mac, then click Pair there."
+    private func pair(_ c: HostCode) { run(Self.compare) { [self] in try await FaceKeysCheck.available(); try await pairing(c) } }
+    private func pairing(_ c: HostCode) async throws {
+        guard let me else { return }; try FaceKeys.make()
+        let k = try FaceKeys(); check = PhoneLink.check(c, me: me, keys: k); defer { check = nil }
+        let p = try await PhoneLink.pair(c, me: me, name: UIDevice.current.name, keys: k); Store.paired = p; link = p.link(me); isPaired = true; good = nil; Debug.log("PAIRED")
     }
     @Published var check: String?
-    func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: FaceKeys.confirmed("Add \(c.name)")); good = "\(c.name) is paired. It connects in a few seconds."; Debug.log("ADDED") } }
+    func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: FaceKeys.confirmed("Add \(c.name)")); let told = await TVLink.tell(c, link); good = told ? "\(c.name) is paired. It asks to be let in next." : "The Mac has added \(c.name). If the TV still shows its code after a minute, choose New Code there and scan it again, with both on the same network."; Debug.log("ADDED told \(told)") } }
     func answer(_ a: Waiting.Ask, _ yes: Bool) {
+        asked = true   // it was opened for the TV, so it doesn't go on to ask for itself
         run(yes ? "Unlocking…" : "Refusing…") { [self] in
             guard let link else { return }; let w: Waiting = try await link.call("/waiting")   // the newest key material
             try await PhoneLink.answer(a, allow: yes, w, link, keys: FaceKeys.confirmed(yes ? "Unlock \(a.name)" : "Refuse \(a.name)")); waiting = nil; good = yes ? "\(a.name) is unlocked." : "\(a.name) was refused."; Debug.log(yes ? "APPROVED" : "REFUSED")

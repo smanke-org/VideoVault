@@ -2,6 +2,16 @@ import SwiftUI
 
 private func clock(_ s: Double, _ of: Double) -> String { Duration.seconds(s).formatted(.time(pattern: of >= 3600 ? .hourMinuteSecond : .minuteSecond)) }
 
+private extension View {
+    @ViewBuilder func playGlass() -> some View {
+        #if os(visionOS)
+        glassBackgroundEffect(in: .circle)
+        #else
+        glassEffect(.regular.interactive(), in: .circle)
+        #endif
+    }
+}
+
 /// Rows of videos on an iPhone, a sidebar of playlists on an iPad.
 struct BrowseView: View {
     @EnvironmentObject var model: PhoneModel
@@ -81,7 +91,7 @@ struct VideoGrid: View {
         // The list as it is now, not as it was when it was opened.
         let v = found ?? list.flatMap { l in model.library?.lists.first { $0.id == l.id } }.map(model.videos) ?? []
         if v.isEmpty { ContentUnavailableView(found == nil ? "No Videos Here" : "Nothing Found", systemImage: found == nil ? "film.stack" : "magnifyingglass") } else {
-            ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 300), spacing: 14)], alignment: .leading, spacing: 20) { ForEach(v) { Card(video: $0) } }.padding(16) }.refreshable { await model.refresh() }
+            ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: Biometry.cardWidth, maximum: 300), spacing: 14)], alignment: .leading, spacing: 20) { ForEach(v) { Card(video: $0) } }.padding(16) }.refreshable { await model.refresh() }
         }
     }
 }
@@ -114,7 +124,7 @@ struct Card: View {
                 Poster(video: video)
                     .overlay(alignment: .bottomTrailing) { Text(clock(video.duration, video.duration)).font(.caption2.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(6) }
                     .overlay(alignment: .bottomLeading) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
-                    .clipShape(.rect(cornerRadius: 12)).opacity(video.available ? 1 : 0.4)
+                    .clipShape(.rect(cornerRadius: 12)).hoverEffect().opacity(video.available ? 1 : 0.4)
                 HStack(spacing: 5) { if !video.played { Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unwatched") }; Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").labelStyle(.titleAndIcon).foregroundStyle(.yellow) } }.font(.caption)
             }.contentShape(.rect)
         }
@@ -134,7 +144,7 @@ struct DetailView: View {
         if let v = model.video(id) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Button { model.play(v, at: nil) } label: { Poster(video: v).clipShape(.rect(cornerRadius: 18)).overlay { Image(systemName: "play.fill").font(.title).foregroundStyle(.white).padding(22).glassEffect(.regular.interactive(), in: .circle) } }.buttonStyle(.plain).disabled(!v.available).accessibilityLabel("Play")
+                    Button { model.play(v, at: nil) } label: { Poster(video: v).clipShape(.rect(cornerRadius: 18)).overlay { Image(systemName: "play.fill").font(.title).foregroundStyle(.white).padding(22).playGlass() } }.buttonStyle(.plain).disabled(!v.available).accessibilityLabel("Play")
                     Text(v.title).font(.title2.bold())
                     Text([Duration.seconds(v.duration).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)), v.summary].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
                     if !v.available { Label("The drive it's on isn't connected to the Mac.", systemImage: "externaldrive.badge.xmark").foregroundStyle(.orange) }

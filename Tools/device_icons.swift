@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Makes the iPhone and Apple TV icons in the Mac icon's colors: swift Tools/device_icons.swift
+// Makes the iPhone, Apple TV and Vision Pro icons in the Mac icon's colors: swift Tools/device_icons.swift
 import AppKit
 let root = "Devices", colors = [NSColor(srgbRed: 0.46, green: 0.42, blue: 0.86, alpha: 1).cgColor, NSColor(srgbRed: 0.13, green: 0.10, blue: 0.38, alpha: 1).cgColor] as CFArray
 func draw(_ w: Int, _ h: Int, back: Bool, front: Bool, _ path: String) {
@@ -21,3 +21,7 @@ for (n, w, h, scales) in [("App Icon", 400, 240, [1, 2]), ("App Icon - App Store
     for l in ["Front", "Back"] { json("\(s)/\(l).imagestacklayer", [:]); let d = "\(s)/\(l).imagestacklayer/Content.imageset"; json(d, ["images": scales.map { ["idiom": "tv", "scale": "\($0)x", "filename": "\($0).png"] }]); for k in scales { draw(w * k, h * k, back: l == "Back", front: l == "Front", "\(d)/\(k).png") } }
 }
 for (n, w) in [("Top Shelf Image", 1920), ("Top Shelf Image Wide", 2320)] { let d = "\(b)/\(n).imageset"; json(d, ["images": [1, 2].map { ["idiom": "tv", "scale": "\($0)x", "filename": "\($0).png"] }]); for k in [1, 2] { draw(w * k, 720 * k, back: true, front: true, "\(d)/\(k).png") } }
+
+// The Vision Pro icon: two layers, cut to a circle by the system.
+let vi = root + "/Vision/Assets.xcassets", st = vi + "/AppIcon.solidimagestack"; json(vi, [:]); json(st, ["layers": [["filename": "Front.solidimagestacklayer"], ["filename": "Back.solidimagestacklayer"]]])
+for l in ["Front", "Back"] { json("\(st)/\(l).solidimagestacklayer", [:]); let d = "\(st)/\(l).solidimagestacklayer/Content.imageset"; json(d, ["images": [["idiom": "vision", "scale": "2x", "filename": "2.png"]]]); draw(1024, 1024, back: l == "Back", front: l == "Front", d + "/2.png") }

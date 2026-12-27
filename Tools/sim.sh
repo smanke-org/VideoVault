@@ -16,9 +16,9 @@ SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_SCAN="$C" SIMCTL_CHILD_VV_AUTO=1 xcrun s
 wait_for "VV PAIRED" $O/phone.log; kill $P1
 if [ -n "$DEVICE" ]; then   # a real Apple TV, found over the network; the simulated iPhone still approves
   xcrun devicectl device install app --device "$DEVICE" .build/dd-VideoVaultTV/Build/Products/Debug-appletvos/VideoVault.app >/dev/null || exit 1
-  xcrun devicectl device process launch --console --terminate-existing --environment-variables "{\"VV_RESET\":\"1\",\"VV_PLAY\":\"${PLAY:-1}\",\"VV_QUALITY\":\"${QUALITY:-auto}\"}" --device "$DEVICE" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
+  xcrun devicectl device process launch --console --terminate-existing --environment-variables "{\"VV_RESET\":\"1\",\"VV_PLAY\":\"${PLAY:-1}\",\"VV_QUALITY\":\"${QUALITY:-auto}\"}" --device "$DEVICE" com.smanke.VideoVault.phone > $O/tv.log 2>&1 & P2=$!
 else
-SIMCTL_CHILD_VV_HOST=8799 SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_PLAY="${PLAY:-1}" SIMCTL_CHILD_VV_QUALITY="${QUALITY:-auto}" xcrun simctl launch --console --terminate-running-process "$TV" com.smanke.VideoVault.tv > $O/tv.log 2>&1 & P2=$!
+SIMCTL_CHILD_VV_HOST="${VVHOST-8799}" SIMCTL_CHILD_VV_RESET=1 SIMCTL_CHILD_VV_PLAY="${PLAY:-1}" SIMCTL_CHILD_VV_QUALITY="${QUALITY:-auto}" xcrun simctl launch --console --terminate-running-process "$TV" com.smanke.VideoVault.phone > $O/tv.log 2>&1 & P2=$!
 fi
 wait_for "VV CODE" $O/tv.log; C=$(sed -n 's/^VV CODE //p' $O/tv.log | tr -d '\r')
 SIMCTL_CHILD_VV_SCAN="$C" SIMCTL_CHILD_VV_AUTO=1 xcrun simctl launch --console --terminate-running-process "$PH" com.smanke.VideoVault.phone > $O/phone2.log 2>&1 & P1=$!

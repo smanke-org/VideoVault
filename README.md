@@ -2,7 +2,7 @@
 
 A private, encrypted video library for the Mac. Videos go in with their picture, sound, subtitles and chapters untouched, and only VideoVault can open them, after you unlock it.
 
-It is a personal app in development. The Mac library and player are done. The iPhone, iPad and Apple TV players are built. Slow connections are handled and tested in simulators. The Vision Pro app comes next. See [PLAN.md](PLAN.md).
+It is a personal app in development. The Mac library and player are done. The iPhone, iPad and Apple TV players are built. Slow connections are handled and tested in simulators. The Vision Pro app is built and tested in the simulator. See [PLAN.md](PLAN.md).
 
 ## What works now
 
@@ -18,7 +18,8 @@ It is a personal app in development. The Mac library and player are done. The iP
 - **iPhone and iPad:** browse, search, rate and play from the Mac, opened with Face ID or Touch ID. Locks after a minute away. Nothing is stored on the device.
 - **Slow connections:** starts at a quality the connection can carry, down to 360p, adapts while playing, and picks up again after a dropout. Separate limits for Wi-Fi and for cellular or VPN.
 - **Library pictures:** right-click a playing video on the Mac, hold a finger on it on an iPhone or iPad, or use the picture button on an Apple TV.
-- **Apple TV:** browse, rate and play from the Mac over an encrypted connection. Each session is approved with Face ID on the iPhone, or a PIN. Nothing is stored on the TV.
+- **Vision Pro:** open the library with Optic ID and play in the system's player, in a window or an environment. Pairs with a typed code.
+- **Apple TV:** browse, rate and play from the Mac over an encrypted connection. Each session is approved with Face ID on the iPhone, which the TV can notify. A backup PIN is optional. Nothing is stored on the TV.
 - **Backup:** an encrypted copy on another drive that another Mac can open.
 
 ## Build

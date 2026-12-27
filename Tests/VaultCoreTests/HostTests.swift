@@ -119,6 +119,28 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(await fails { try await PhoneLink.answer(.init(id: k.id, name: "", device: r.phone.id, at: Date()), allow: true, w, second, keys: keys) }); let none: UnlockResult = try await r.phoneLink.call("/unlock/result/\(k.id)"); #expect(none.token == nil)
         r.lib.lock(); await r.lib.settle(); #expect(r.lib.state == .locked); let t2 = try await PhoneLink.open(r.phoneLink) { r.keys }; #expect(r.lib.state == .open); #expect(!(await fails { _ = try await r.phoneLink.data("/s/\(t2)/library") })); await r.done()
     }
+    /// A device without a camera types the code. It finds the Mac by it, and nothing answers a wrong or old one.
+    @Test func typedCodesPair() async throws {
+        #expect(TypedCode.read("abcd-efgh jkmn") == "ABCDEFGHJKMN"); #expect(TypedCode.read("ABCD") == nil); #expect(TypedCode.read("ABCDEFGHJKM0") == nil); #expect(TypedCode.shown("ABCDEFGHJKMN") == "ABCD-EFGH-JKMN")
+        let r = try Rig(); try await r.ready(); let me = try LinkIdentity(.init()), at = NWEndpoint.hostPort(host: "127.0.0.1", port: .init(rawValue: r.host.port)!), keys = SoftKeys()
+        try r.host.startPairing(); let typed = r.host.typedCode; #expect(TypedCode.read(TypedCode.shown(typed)) == typed)
+        #expect(await fails { _ = try await PhoneLink.find(TypedCode.new(), me: me, at: at, patience: 3) })
+        var c = try await PhoneLink.find(typed, me: me, at: at); #expect(c.id == r.host.code?.id); #expect(c.secret == r.host.code?.secret); c.hosts = ["127.0.0.1"]; let code = c
+        async let p = PhoneLink.pair(code, me: me, name: "Apple Vision Pro", keys: keys); #expect(await until(5) { r.host.newPhone != nil }); r.host.answerPhone(true); let l = r.local(try await p).link(me)
+        #expect(try await !PhoneLink.open(l) { keys }.isEmpty); let other = try LinkIdentity(.init()); #expect(await fails { _ = try await PhoneLink.find(typed, me: other, at: at, patience: 3) }); await r.done()   // used up
+    }
+    /// The iPhone tells the TV which Mac it belongs to, so nothing has to be found on the network. A made-up message is ignored.
+    @Test func tvHearsFromTheIPhone() async throws {
+        let r = try Rig(); try await r.ready(); let tv = try LinkIdentity(.init()), door = try TVDoor(), port = try #require(await door.start()), c = TVCode(name: "Attic TV", id: tv.id, secret: randomBytes(16), hosts: ["127.0.0.1"], port: port); door.expect(c)
+        var bad = c; bad.secret = randomBytes(16); #expect(await !TVLink.tell(bad, r.phoneLink))
+        try await PhoneLink.add(c, r.phoneLink, keys: r.keys); async let told = door.told(); #expect(await TVLink.tell(c, r.phoneLink)); let p = try #require(await told); #expect(p.port == r.host.port); #expect(p.hosts.contains("127.0.0.1"))
+        let t: UnlockTicket = try await p.link(tv).call("/unlock/ask"), w: Waiting = try await r.phoneLink.call("/waiting"); #expect(w.asks.contains { $0.id == t.id }); door.stop(); #expect(await !TVLink.tell(c, r.phoneLink)); await r.done()
+    }
+    /// A TV is told about a PIN only when one is set and would work.
+    @Test func pinIsOfferedOnlyWhenSet() async throws {
+        let r = try Rig(); try await r.ready(); func offered() async throws -> Bool? { try await (r.tvLink.call("/unlock/ask") as UnlockTicket).pin }
+        #expect(try await offered() == false); try r.lib.setPIN("246810"); #expect(try await offered() == true); r.host.pinAllowed = { false }; #expect(try await offered() == false); await r.done()
+    }
     /// On a slow connection, playback starts with a version that fits, and Automatic stays within the chosen size.
     @Test func slowConnectionsStartSmall() async throws {
         #expect(StreamChoice("auto") == StreamChoice(.automatic)); #expect(StreamChoice("auto@900@720") == StreamChoice(.automatic, speed: 900, limit: 720)); #expect(StreamChoice(StreamChoice(.low, speed: 5, limit: 1080).path) == StreamChoice(.low, speed: 5, limit: 1080))

@@ -36,7 +36,7 @@ enum Snapshot {
         setvbuf(stdout, nil, _IONBF, 0); let m = AppModel.shared, l = m.library, d = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VV_PLACE"]!); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try await l.create(password: "test library password", emergency: Passwords.newEmergencyWords(), firstLocation: d); m.importFiles(files); try await Task.sleep(for: .seconds(1)); await m.queue.finish(); for v in l.videos where v.poster == nil { try? await l.makeArtwork(v.id) }; print("SERVE artwork \(l.videos.map { "\($0.poster != nil)/\($0.clip != nil)" })")
         if ProcessInfo.processInfo.environment["VV_SOUND"] != nil { for v in l.videos where v.needsSound { try await l.setSound([v.id], true); let t = Date(); try? await l.makeSound(v.id); let n = l.videos.first { $0.id == v.id }!; print(String(format: "SERVE sound %.1f s for %.0f s of video, %.1f MB", -t.timeIntervalSinceNow, v.duration, Double(n.sound?.length ?? 0) / 1e6)) } }
-        try m.host.startPairing(); print("SERVE CODE \(LinkCode.text(m.host.code!, "host"))"); var was = "", locked = false
+        try m.host.startPairing(); print("SERVE CODE \(LinkCode.text(m.host.code!, "host"))"); print("SERVE TYPED \(m.host.typedCode)"); var was = "", locked = false
         while true {
             if m.host.newPhone != nil { m.host.answerPhone(true); print("SERVE paired iPhone") }
             let now = "\(l.state) covered \(!m.isOpen) devices \(l.devices.count) sessions \(m.host.sessions.count) played \(l.videos.map { $0.plays.map { Int($0.seconds) } })"; if now != was { print("SERVE \(now)"); was = now }
@@ -77,6 +77,7 @@ enum Snapshot {
             if let f = l.videos.first(where: { $0.id == v.id }), let c = f.clip, let d = await l.bytes(c, of: f) { let p = ClipPlayer(d), w = NSWindow(contentViewController: NSHostingController(rootView: LayerView(layer: p.layer))); w.setContentSize(NSSize(width: 320, height: 180)); w.isReleasedWhenClosed = false; await window(w, "19-clip", out); p.stop(); w.close() }; print("history: \(l.videos.first { $0.id == v.id }!.position ?? -1)")
         }
         for t in ["General", "Security", "Storage", "Devices"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
+        if TestEnv["VIDEOVAULT_TEST_PORT"] != nil { try m.host.startPairing(); try await Task.sleep(for: .milliseconds(300)); await shot(SettingsWindow.shared.window, "09-settings-pairing", out); m.host.cancelPairing() }
         // A library file on the drive that this library can't confirm: same length, another owner's numbers.
         let theirs = URL(fileURLWithPath: l.locations[0].path).appending(path: "library.vvault"); await l.syncNow(); var raw = try Data(contentsOf: theirs)
         if let r = raw.range(of: Data("\"epoch\":1".utf8)) { raw.replaceSubrange(r, with: Data("\"epoch\":9".utf8)); try raw.write(to: theirs); await l.syncNow(); SettingsWindow.shared.show(tab: "Storage"); await shot(SettingsWindow.shared.window, "09b-replaced", out); print("disputed: \(l.disputed.count) \(l.state)"); try await l.putBack(l.locations[0].id); print("put back: \(l.disputed.count)") } else { print("NO EPOCH") }

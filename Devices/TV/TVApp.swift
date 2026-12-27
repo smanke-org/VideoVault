@@ -1,5 +1,8 @@
 import AVFoundation
+import DeviceDiscoveryUI
+import Network
 import SwiftUI
+import _DeviceDiscoveryUI_SwiftUI
 
 @main struct VideoVaultTV: App {
     @StateObject private var model = TVModel()
@@ -41,18 +44,28 @@ struct PairView: View {
 
 struct LockView: View {
     @EnvironmentObject var model: TVModel
+    @Environment(\.devicePickerSupports) private var supports
+    @State private var picking = false
     @State private var pin = ""
     @State private var entering = false
     @State private var error: String?
     @State private var unpairing = false
+    @FocusState private var first: Bool
+    private var canPick: Bool { supports(.applicationService(name: Nudge.service)) { .applicationService } }
     var body: some View {
         VStack(spacing: 36) {
             Image(systemName: "lock.fill").font(.system(size: 90)).foregroundStyle(.tint)
-            Text("VideoVault Is Locked").font(.title2.bold())
-            Text(model.isAsking ? "Open VideoVault on your iPhone to let this Apple TV in." : "Ask your iPhone to let this Apple TV in.").foregroundStyle(.secondary)
-            if let n = error ?? model.note { Text(n).foregroundStyle(.orange).multilineTextAlignment(.center).frame(maxWidth: 1100) }
-            HStack(spacing: 30) { if !model.isAsking { Button("Ask iPhone") { error = nil; model.ask() } }; Button("Use PIN") { error = nil; pin = ""; entering = true }; Button("Unpair…") { unpairing = true } }
+            Text("Unlock with Your iPhone").font(.title2.bold())
+            Text(canPick ? "Open VideoVault on your iPhone, or send it a notification from here. Then confirm with Face ID." : "Open VideoVault on your iPhone, tap Unlock and confirm with Face ID.").foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 1100)
+            if let n = error ?? model.note { Text(n).foregroundStyle(.orange).multilineTextAlignment(.center).frame(maxWidth: 1100) } else if model.isAsking { HStack(spacing: 20) { ProgressView(); Text("Waiting for your iPhone…").foregroundStyle(.secondary) } }
+            HStack(spacing: 30) {
+                Button { error = nil; if canPick { picking = true } else { model.ask() } } label: { Label(canPick ? "Notify My iPhone" : "Ask Again", systemImage: "iphone") }.focused($first)
+                if model.takesPIN { Button("Use PIN") { error = nil; pin = ""; entering = true } }
+                Button("Unpair…") { unpairing = true }
+            }
         }
+        .defaultFocus($first, true)
+        .fullScreenCover(isPresented: $picking) { DevicePicker(.applicationService(name: Nudge.service)) { e in picking = false; model.nudge(e) } label: { Text("Unlock VideoVault") } fallback: { Text("Open VideoVault on your iPhone.") } parameters: { .applicationService } }
         .alert("Enter PIN", isPresented: $entering) { SecureField("PIN", text: $pin).keyboardType(.numberPad); Button("Unlock") { let p = pin; pin = ""; Task { error = await model.enter(pin: p) } }; Button("Cancel", role: .cancel) { pin = "" } }
         .confirmationDialog("Unpair this Apple TV?", isPresented: $unpairing) { Button("Unpair", role: .destructive) { model.unpair() }; Button("Cancel", role: .cancel) {} } message: { Text("It has to be paired again with your iPhone to connect. Also remove it in VideoVault on the Mac.") }
     }

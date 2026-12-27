@@ -34,9 +34,16 @@ struct PairView: View {
         NavigationStack {
             List {
                 Status()
-                Section { Button { model.scan = .mac } label: { Label("Scan the Mac's Code", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("Pair with your Mac") } footer: { Text("On the Mac, open VideoVault, then Settings › Devices, and click Pair an iPhone or iPad. Both have to be on the same network.") }
+                #if os(visionOS)
+                TypeCode()
+                #else
+                Section { Button { model.scan = .mac } label: { Label("Scan the Mac's Code", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("Pair with your Mac") } footer: { Text("On the Mac, open VideoVault, then Settings › Devices, and click Pair a Device. Both have to be on the same network.") }
+                #endif
             }
-            .navigationTitle("VideoVault").sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
+            .navigationTitle("VideoVault")
+            #if !os(visionOS)
+            .sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
+            #endif
         }
     }
 }
@@ -81,13 +88,17 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Status()
+                #if !os(visionOS)
                 Section { Button { model.scan = .tv } label: { Label("Add Apple TV", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the Apple TV and scan the code it shows. The library on the Mac has to be unlocked.") }
-                Section { limit("On Wi-Fi", $near); limit("On cellular or VPN", $away) } header: { Text("Automatic Quality") } footer: { Text("Automatic follows your connection, up to the size you choose here. 1080p can use about 4 GB an hour, 720p 2 GB and 480p 1 GB. You can pick any quality while a video plays.") }
+                #endif
+                Section { limit("On Wi-Fi", $near); limit(Biometry.away, $away) } header: { Text("Automatic Quality") } footer: { Text("Automatic follows your connection, up to the size you choose here. 1080p can use about 4 GB an hour, 720p 2 GB and 480p 1 GB. You can pick any quality while a video plays.") }
                 Section { Text("VideoVault locks when you've been away from it for a minute. Opening it takes \(Biometry.name). Nothing is kept on this \(Biometry.device).").foregroundStyle(.secondary) } header: { Text("Privacy") }
                 Section { Button("Unpair This \(Biometry.device)…", role: .destructive) { unpairing = true } } footer: { Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            #if !os(visionOS)
             .sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
+            #endif
             .alert("Add “\(model.tv?.name ?? "")”?", isPresented: Binding(get: { model.tv != nil }, set: { if !$0 { model.tv = nil } })) { Button("Add") { if let t = model.tv { model.add(t) } }; Button("Cancel", role: .cancel) {} } message: { Text("It will be able to ask to open your library.") }
             .confirmationDialog("Unpair this \(Biometry.device)?", isPresented: $unpairing, titleVisibility: .visible) { Button("Unpair", role: .destructive) { dismiss(); model.unpair() } } message: { Text("Also remove it in VideoVault on the Mac, in Settings › Devices.") }
         }

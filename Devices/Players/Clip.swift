@@ -6,7 +6,10 @@ import SwiftUI
     private nonisolated let data: Data; let player: AVQueuePlayer; private var loop: AVPlayerLooper?
     init(_ d: Data) {
         data = d; player = AVQueuePlayer(); super.init()
-        let a = AVURLAsset(url: URL(string: "vvclip://clip.mp4")!); a.resourceLoader.setDelegate(self, queue: .global()); player.isMuted = true; player.allowsExternalPlayback = false; player.preventsDisplaySleepDuringVideoPlayback = false
+        let a = AVURLAsset(url: URL(string: "vvclip://clip.mp4")!); a.resourceLoader.setDelegate(self, queue: .global()); player.isMuted = true
+        #if !os(visionOS)
+        player.allowsExternalPlayback = false; player.preventsDisplaySleepDuringVideoPlayback = false
+        #endif
         loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: a)); player.play()
     }
     nonisolated func resourceLoader(_ l: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource r: AVAssetResourceLoadingRequest) -> Bool {

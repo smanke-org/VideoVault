@@ -3,9 +3,13 @@ import LocalAuthentication
 import SwiftUI
 
 enum Biometry {
-    static var name: String { let c = LAContext(); _ = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil); return c.biometryType == .touchID ? "Touch ID" : "Face ID" }
-    static var symbol: String { name == "Touch ID" ? "touchid" : "faceid" }
-    static let device = UIDevice.current.model.contains("iPad") ? "iPad" : "iPhone"
+    static var name: String { let c = LAContext(); _ = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil); return c.biometryType == .touchID ? "Touch ID" : c.biometryType == .opticID ? "Optic ID" : "Face ID" }
+    static var symbol: String { switch name { case "Touch ID": "touchid"; case "Optic ID": "opticid"; default: "faceid" } }
+    #if os(visionOS)
+    static let device = "Apple Vision Pro", away = "On VPN"; static let cardWidth = 220.0
+    #else
+    static let device = UIDevice.current.model.contains("iPad") ? "iPad" : "iPhone", away = "On cellular or VPN"; static let cardWidth = 160.0
+    #endif
 }
 /// This iPhone's two keys. They're in the Secure Enclave and only work after Face ID, and only for faces enrolled
 /// when they were made: adding a new one means pairing again.
