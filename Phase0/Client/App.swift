@@ -2,7 +2,9 @@
 import SwiftUI
 import AVKit
 import CryptoKit
+#if os(iOS)
 import LocalAuthentication
+#endif
 
 @MainActor final class Model: ObservableObject {
     @Published var lines: [String] = []; @Published var player: AVPlayer?; @Published var pending: [String] = []

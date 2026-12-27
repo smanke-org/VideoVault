@@ -6,7 +6,7 @@
 |---|---|
 | Encrypted 4K playback, local drive | **Pass.** Starts in 0.17 s, seeks in 0.06 s (plain file: 0.22 s, 0.05 s). CPU 4% of one core, against 3% plain |
 | Read and decrypt speed | 4.1 GB/s, roughly 500 times what this video needs |
-| Encrypted playback from a NAS | **Not tested.** This Mac's Ethernet link was running at 10 Mbps |
+| Encrypted playback from a NAS | **Pass at converted 4K.** Played on a real Apple TV with no stalls, though the Mac reached the NAS over Wi-Fi (about 18 MB/s in one copy, with Time Machine running). Starts in 2.6 s, seeks in 2.9 to 4.1 s. Untouched quality and an all-Ethernet path are untested |
 | 1 TB file | **Pass, with a limit.** An encrypted 1 TB file with the video at the far end starts in 0.23 s and seeks in 0.07 s, with one brief stall reported. It was mostly empty space, so a full-size import and its much larger index are untested |
 | MKV import | **Pass.** Video and all three audio tracks are bit-identical to the source. About 3 GB/s |
 | No readable data on disk | **Pass.** During import only the encrypted file was open for writing, and no recognizable content was found in it |
@@ -18,7 +18,7 @@
 | Paired connection | **Pass.** No secret or a wrong secret is refused |
 | Apple TV unlock from iPhone | **Pass in simulators.** A forged approval was refused. Real Face ID and the Secure Enclave need real devices |
 | Playback on iPhone | **Pass in the simulator** (720p). Not tested on a real iPhone |
-| Playback on Apple TV | **Open.** The simulator sometimes stays at 0 seconds and sometimes plays the same stream correctly. Cause unknown. Must be checked on a real Apple TV |
+| Playback on Apple TV | **Pass on a real Apple TV 4K (4th generation).** Three runs, all reaching 4K HDR with no stalls or dropped frames. From the local drive: starts in 3.0 s, seeks in 1.5 to 2.5 s. It chose the converted 36 Mbps version and never moved up to the untouched one. The simulator sometimes sticks at 0 seconds, cause unknown |
 
 ## What this changes in the design
 
