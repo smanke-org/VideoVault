@@ -112,7 +112,7 @@ struct HomeView: View {
                             HStack { Button { model.answer(a, false) } label: { Text("Refuse").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.answer(a, true) } label: { Label("Unlock", systemImage: "faceid").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
                         }.padding(.vertical, 6) }
                     }
-                    if let w = model.waiting, w.asks.isEmpty, model.busy == nil { Section { Label(w.library == nil ? "No Apple TV is asking to be unlocked." : "The library is locked on the Mac. No Apple TV is asking to be unlocked.", systemImage: "appletv").foregroundStyle(.secondary) } }
+                    if let w = model.waiting, w.asks.isEmpty, model.busy == nil { Section { Label(w.library == nil ? "No Apple TV is asking to be unlocked." : "The library is locked on the Mac. No Apple TV is asking to be unlocked.", systemImage: "appletv").foregroundStyle(.secondary) } footer: { Text("That's all this app does for now: it pairs your Apple TVs and unlocks the library for them. Your videos and settings are in VideoVault on the Mac.") } }
                     Section { Button { model.scan = .tv } label: { Label("Add Apple TV", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the Apple TV and scan the code it shows. The library on the Mac has to be unlocked.") }
                     Section { Button("Unpair This iPhone…", role: .destructive) { unpairing = true } }
                 }

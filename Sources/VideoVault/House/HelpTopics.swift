@@ -69,6 +69,7 @@ extension Help {
             .keys([("⌃⌘L", "Lock now"), ("⌘O", "Import"), ("⌘,", "Settings"), ("⌘?", "Help")]),
         ]),
         HelpTopic(id: "settings", title: "Settings", symbol: "gearshape", blocks: [
+            .text("Open Settings with the gear in the library window's toolbar, or press ⌘,."),
             .text("General: where VideoVault shows (Dock, menu bar, either, both or neither), opening at login, its appearance, asking before quitting, and updates."),
             .text("If you hide VideoVault from both the Dock and the menu bar, open it again from Applications or Spotlight to get back to it."),
             .text("Updates come from a private GitHub page. VideoVault asks through GitHub's gh tool, so that has to be installed and signed in on this Mac. Nothing about your library is ever sent."),

@@ -85,6 +85,7 @@ struct LibraryView: View {
             ToolbarItem { Button { model.chooseFiles() } label: { Label("Import", systemImage: "plus") }.help("Import videos or folders (⌘O)") }
             ToolbarItem { Button { model.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock the library (⌃⌘L)") }
             ToolbarItem { Button { model.showInfo.toggle() } label: { Label("Info", systemImage: "info.circle") }.help("Show information (⌘I)") }
+            ToolbarItem { Button { SettingsWindow.shared.show() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
         }
         .alert("Rename Video", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) { TextField("Title", text: $newTitle).autocorrectionDisabled(); Button("Cancel", role: .cancel) {}; Button("Rename") { if let v = renaming { let t = newTitle; model.attempt { try model.library.rename(v.id, to: t) } } } }
         .alert("Add Tag", isPresented: $model.editingTags) { TextField("Tag", text: $newTag).autocorrectionDisabled(); Button("Cancel", role: .cancel) { newTag = "" }; Button("Add") { let t = newTag, s = model.selection; newTag = ""; model.attempt { try model.library.addTag(s, t) } } }
