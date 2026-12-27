@@ -71,6 +71,11 @@ private func files(_ u: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath:
         let u = fixtures.appending(path: "full.mkv"); #expect(fm.isReadableFile(atPath: u.path)); #expect(cm_reader_escapes(u.path) == 0)
     }
     /// A video that crashes the reader is a video that can't be read, and nothing more.
+    /// An index bigger than one encrypted piece, which FFmpeg goes back into to fill in sizes.
+    @Test(arguments: ["longindex.mp4", "longindex.mov", "longindex.avi"]) func longVideosImport(_ name: String) async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.fresh(), i = await importing(l, [name])
+        #expect(i.count == 1 && i[0].phase == .done, "\(name): \(i.map(\.phase))"); #expect(l.videos.count == 1 && abs(l.videos[0].duration - 9010) < 30, "\(l.videos.first?.duration ?? 0)")
+    }
     @Test func aCrashedReaderIsReplaced() async throws {
         let r = try Rig(); defer { r.done() }; let l = try await r.fresh(); #expect(await importing(l, ["movtext.mp4"]).allSatisfy { $0.phase == .done }); let v = l.videos[0], f = try VaultReader(url: l.url(v.main, in: v.location)!, file: v.main)
         let d = try TrackDecoder(f, .video); #expect(try d.picture() != nil)

@@ -160,12 +160,35 @@ static int fix_video(fix *x, AVPacket *p) {
   x->seen++; if (x->last != INT64_MIN && dts <= x->last) dts = x->last + 1; if (dts > p->pts) return CM_REORDER; x->last = p->dts = dts; return 0;
 }
 
+/* The app seals what it's given a megabyte at a time and can't go back to it, except in the first one. FFmpeg goes back into the
+   index at the end of a file to fill in sizes, so the end is kept here until it's complete. */
+typedef struct { cm_io *io; int holding; uint8_t *b; int64_t from, at, n, cap; } sink;
+static int swr(void *o, const uint8_t *b, int n) {
+  sink *s = o; if (!s->holding || s->at < s->from) { if (s->holding && s->at + n > s->from) return AVERROR(EIO); int r = wr(s->io, b, n); if (r >= 0) s->at += n; return r; }
+  int64_t o0 = s->at - s->from, e = o0 + n; if (o0 > s->n) return AVERROR(EIO);
+  if (e > s->cap) { int64_t c = FFMAX(e, s->cap * 2); uint8_t *x = av_realloc(s->b, c); if (!x) return AVERROR(ENOMEM); s->b = x; s->cap = c; }
+  memcpy(s->b + o0, b, n); s->n = FFMAX(s->n, e); s->at += n; return n;
+}
+static int64_t ssk(void *o, int64_t p, int w) {
+  sink *s = o; w &= ~AVSEEK_FORCE; if (!s->holding) { int64_t r = sk(s->io, p, w); if (w != AVSEEK_SIZE && r >= 0) s->at = r; return r; }
+  if (w == AVSEEK_SIZE) return s->from + s->n;
+  int64_t t = w == SEEK_SET ? p : w == SEEK_CUR ? s->at + p : s->from + s->n + p; if (t < 0) return AVERROR(EINVAL);
+  if (t < s->from) { int64_t r = sk(s->io, t, SEEK_SET); if (r < 0) return r; } return s->at = t;
+}
+/* Writes the trailer: everything before it goes out first, and it follows in one go once it's finished. */
+static int finish_out(AVFormatContext *oc) {
+  int r = av_interleaved_write_frame(oc, 0); if (r < 0) return r; avio_flush(oc->pb); if (oc->pb->error) return oc->pb->error;
+  sink *s = oc->pb->opaque; s->from = s->at; s->holding = 1; if ((r = av_write_trailer(oc)) < 0) return r; avio_flush(oc->pb); if (oc->pb->error) return oc->pb->error;
+  int64_t q = sk(s->io, s->from, SEEK_SET); if (q < 0) return (int)q;
+  for (int64_t i = 0; i < s->n;) { int k = (int)FFMIN(s->n - i, 1 << 20); if ((r = wr(s->io, s->b + i, k)) < 0) return r; i += k; }
+  return 0;
+}
 static int open_out(AVFormatContext **oc, int container, cm_io *io) {
   int r = avformat_alloc_output_context2(oc, 0, fmt_name(container), 0); if (r < 0) return r;
-  (*oc)->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-  (*oc)->pb = avio_alloc_context(av_malloc(1 << 20), 1 << 20, 1, io, 0, wr, sk); (*oc)->flags |= AVFMT_FLAG_CUSTOM_IO; return 0;
+  (*oc)->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL; sink *z = av_mallocz(sizeof *z); if (!z) return AVERROR(ENOMEM); z->io = io;
+  (*oc)->pb = avio_alloc_context(av_malloc(1 << 20), 1 << 20, 1, z, 0, swr, ssk); (*oc)->flags |= AVFMT_FLAG_CUSTOM_IO; return 0;
 }
-static void close_out(AVFormatContext *oc) { if (!oc) return; if (oc->pb) { av_freep(&oc->pb->buffer); avio_context_free(&oc->pb); } avformat_free_context(oc); }
+static void close_out(AVFormatContext *oc) { if (!oc) return; if (oc->pb) { sink *s = oc->pb->opaque; av_free(s->b); av_free(s); av_freep(&oc->pb->buffer); avio_context_free(&oc->pb); } avformat_free_context(oc); }
 
 int cm_import(cm_src src, cm_io out, cm_io comp, int extra_delay, cm_info *info) {
   int r = 0, *map = 0, cap = 4096; AVFormatContext *ic = 0, *oc = 0, *cc = 0; AVPacket *p = av_packet_alloc(); fix *fx = 0; hasher *hs = 0; cm_track **tr = 0;
@@ -212,8 +235,7 @@ int cm_import(cm_src src, cm_io out, cm_io comp, int extra_delay, cm_info *info)
   }
   if (r != AVERROR_EOF) goto end;
   if (ic->pb && ic->pb->error) { r = ic->pb->error; goto end; }   /* a drive that vanished also ends the file */
-  CK(av_write_trailer(oc)); avio_flush(oc->pb); CK(oc->pb->error);
-  if (cc) { CK(av_write_trailer(cc)); avio_flush(cc->pb); CK(cc->pb->error); }
+  CK(finish_out(oc)); if (cc) CK(finish_out(cc));
   if (end > 0) info->duration = end;
   for (int i = 0; i < ns; i++) if (tr[i]) CC_SHA256_Final(tr[i]->hash, &hs[i].h);
   r = 0;

@@ -20,3 +20,8 @@ $F $V $A -c:v flv1 -ar 44100 -c:a libmp3lame flash.flv
 $F $V $A -c:v libx264 -bf 0 -c:a pcm_s16le x264avi.avi
 $F $A -c:a aac audio.m4a
 head -c 500000 /dev/urandom > junk.mkv
+# Hours long with a big index: the index has to be written after everything else, and its sizes filled in afterwards.
+ffmpeg -y -v error -f lavfi -i testsrc2=s=160x90:r=60:d=10 -f lavfi -i sine=d=10 -c:v libx264 -preset ultrafast -bf 2 -crf 45 -c:a aac -b:a 32k .long.mp4
+ffmpeg -y -v error -stream_loop 900 -i .long.mp4 -c copy longindex.mp4
+ffmpeg -y -v error -stream_loop 900 -i .long.mp4 -c copy longindex.mov
+ffmpeg -y -v error -f lavfi -i testsrc2=s=160x90:r=30:d=10 -c:v mpeg4 -q:v 31 .long.avi; ffmpeg -y -v error -stream_loop 900 -i .long.avi -c copy longindex.avi; rm -f .long.mp4 .long.avi
