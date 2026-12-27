@@ -43,6 +43,8 @@ static void stop(worker *w) {
 }
 static worker *start(int encodes) {
   int s[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, s)) return 0;
+  /* The reader gets its end as number 3. If it's 3 here already, macOS closes it on the way instead. */
+  if (s[1] == 3) { int up = fcntl(3, F_DUPFD_CLOEXEC, 4); close(3); if ((s[1] = up) < 0) { close(s[0]); return 0; } }
   fcntl(s[0], F_SETFD, FD_CLOEXEC); fcntl(s[1], F_SETFD, FD_CLOEXEC); int on = 1, big = 1 << 20; setsockopt(s[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); setsockopt(s[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
   for (int i = 0; i < 2; i++) { setsockopt(s[i], SOL_SOCKET, SO_SNDBUF, &big, sizeof big); setsockopt(s[i], SOL_SOCKET, SO_RCVBUF, &big, sizeof big); }
   mach_port_t port; if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port)) { close(s[0]); close(s[1]); return 0; }

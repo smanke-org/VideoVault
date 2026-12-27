@@ -3,18 +3,35 @@ import VaultCore
 
 final class MainWindow {
     static let shared = MainWindow(); private(set) var window: NSWindow?
-    /// Only the picture while playing: no toolbar or title, and the same window size.
-    func setPlaying(_ on: Bool) {
-        guard let w = window else { return }; let f = w.frame
+    private static let name = "VideoVaultMain", least = NSSize(width: 640, height: 420), leastPlaying = NSSize(width: 480, height: 270)
+    /// Where the library window was before a video changed its size.
+    private var library: NSRect?, exit: Any?
+    /// Only the picture while playing: no toolbar or title, and the window at the video's own size. The library gets its size back.
+    func setPlaying(_ on: Bool, pixels: CGSize = .zero) {
+        guard let w = window else { return }; let f = w.frame, full = w.styleMask.contains(.fullScreen)
         w.toolbar?.isVisible = !on; w.titlebarAppearsTransparent = on; w.titleVisibility = on ? .hidden : .visible; w.titlebarSeparatorStyle = on ? .none : .automatic
-        if !w.styleMask.contains(.fullScreen), w.frame != f { w.setFrame(f, display: true) }
+        if full { if !on, library != nil, exit == nil { exit = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if AppModel.shared.player == nil { self?.restore() } } } }; return }
+        guard on else { if library == nil { if w.frame != f { w.setFrame(f, display: true) } } else { restore() }; return }
+        if library == nil { library = f }; w.setFrameAutosaveName(""); w.contentMinSize = Self.leastPlaying
+        w.setFrame(Self.actualSize(pixels, around: f, scale: w.backingScaleFactor, screen: (w.screen ?? NSScreen.main)?.visibleFrame ?? f), display: true)
+    }
+    private func restore() {
+        if let exit { NotificationCenter.default.removeObserver(exit) }; exit = nil
+        guard let w = window, let f = library else { return }; library = nil; w.contentMinSize = Self.least; w.setFrame(f, display: true); w.setFrameAutosaveName(Self.name); w.setFrame(f, display: true)
+    }
+    /// One video pixel for each screen pixel, or as big as fits on the screen, around the same middle.
+    static func actualSize(_ pixels: CGSize, around f: NSRect, scale: Double, screen: NSRect) -> NSRect {
+        guard pixels.width > 0, pixels.height > 0 else { return f }
+        let k = min(1 / scale, screen.width / pixels.width, screen.height / pixels.height)
+        let s = NSSize(width: max(leastPlaying.width, (pixels.width * k).rounded()), height: max(leastPlaying.height, (pixels.height * k).rounded()))
+        return NSRect(x: min(max(f.midX - s.width / 2, screen.minX), screen.maxX - s.width).rounded(), y: min(max(f.midY - s.height / 2, screen.minY), screen.maxY - s.height).rounded(), width: s.width, height: s.height)
     }
     func show() {
         if window == nil {
             let h = NSHostingController(rootView: RootView().environmentObject(AppModel.shared)); h.sizingOptions = []
             let w = NSWindow(contentViewController: h); w.title = "VideoVault"; w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            w.isRestorable = false; w.isReleasedWhenClosed = false; w.contentMinSize = NSSize(width: 640, height: 420)
-            let s = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 800); w.setContentSize(NSSize(width: min(1000, s.width - 80), height: min(640, s.height - 80))); w.center(); w.setFrameAutosaveName("VideoVaultMain"); window = w
+            w.isRestorable = false; w.isReleasedWhenClosed = false; w.contentMinSize = Self.least
+            let s = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 800); w.setContentSize(NSSize(width: min(1000, s.width - 80), height: min(640, s.height - 80))); w.center(); w.setFrameAutosaveName(Self.name); window = w
         }
         AppPresence.willShowWindow(); NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
     }

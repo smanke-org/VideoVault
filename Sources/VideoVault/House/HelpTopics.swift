@@ -16,6 +16,7 @@ extension Help {
             .text("Copy-protected videos, such as store purchases and rentals, can't be imported."),
         ]),
         HelpTopic(id: "playing", title: "Playing Videos", symbol: "play.circle", blocks: [
+            .text("A video opens at 100%: one video pixel for each screen pixel. One that's bigger than the screen is made to fit, and a very small one is enlarged a little so the controls fit. The library window gets its own size back when you close the video."),
             .text("Double-click a video to play it. It starts where you left off, or from the beginning once you've seen 95 percent of it. Everything is decoded inside VideoVault and in memory only."),
             .keys([("Space", "Play or pause"), ("← →", "Back or forward 10 seconds"), ("↑ ↓", "Volume"), ("F", "Full screen"), ("M", "Mute"), ("⌘1 to ⌘5", "Rate"), ("Esc", "Back to the library")]),
             .text("The buttons at the bottom right choose the sound track, subtitles, chapter and speed. The More button can use the current picture as the thumbnail, or start the clip there."),

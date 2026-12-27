@@ -89,7 +89,7 @@ final class AppModel: ObservableObject {
                 let p = try await library.player(for: id, at: at); guard isOpen, mine == showing else { return p.close() }
                 p.volume = AppSettings.shared.volume; play = Play(device: Host.current().localizedName ?? "Mac"); p.onChange = { [weak self] in self?.saveHistory() }
                 if let f = p.subtitleTracks.firstIndex(where: \.isForced) { p.selectSubtitle(f) }
-                player = p; MainWindow.shared.setPlaying(true); p.play()
+                player = p; MainWindow.shared.setPlaying(true, pixels: p.pixels); p.play()
             } catch { problem = error.localizedDescription }
         }
     }

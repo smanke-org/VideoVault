@@ -106,6 +106,8 @@ private final class Feed: @unchecked Sendable {
 /// Plays one stored video. It decodes everything itself, so every format plays, nothing is written, and no other program is involved.
 @MainActor public final class Player: ObservableObject {
     public let video: Video, layer = AVSampleBufferDisplayLayer(), rotation: Int, aspect: Double
+    /// The picture's size as it's shown: turned upright, with its pixels made square.
+    public var pixels: CGSize { guard let t = video.tracks.first(where: { $0.kind == .video }) else { return .zero }; let h = Double(rotation % 180 == 0 ? t.height : t.width); return CGSize(width: (h * aspect).rounded(), height: h) }
     @Published public private(set) var time: Double
     @Published public private(set) var isPlaying = false
     @Published public private(set) var isWaiting = true
