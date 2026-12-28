@@ -137,7 +137,7 @@ struct ClientLibrary: View {
                 if model.library == nil { ProgressView().padding(60) }
                 else if !search.isEmpty { grid(found) }
                 else if let l = chosen.flatMap(model.list) { grid(model.videos(l)) }
-                else { LazyVStack(alignment: .leading, spacing: 24) { ForEach(model.shelves, id: \.id) { l in VStack(alignment: .leading, spacing: 8) { Text(l.name).font(.title2.bold()).padding(.horizontal, 20); ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 16) { ForEach(model.videos(l), id: \.id) { ClientCard(video: $0).frame(width: 220) } }.padding(.horizontal, 20) }.scrollIndicators(.never) } } }.padding(.vertical, 16) }
+                else { LazyVStack(alignment: .leading, spacing: 24) { ForEach(model.shelves, id: \.id) { l in VStack(alignment: .leading, spacing: 8) { Text(l.name).font(.title2.bold()).padding(.horizontal, 20); cards(model.videos(l)).padding(.horizontal, 20) } } }.padding(.vertical, 16) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { if !sender.items.isEmpty { VStack(spacing: 0) { Divider(); SendPanel(sender: sender) }.background(.bar) } }
             .overlay { if targeted { RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
@@ -145,7 +145,8 @@ struct ClientLibrary: View {
             .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)") }
         }
     }
-    private func grid(_ v: [RemoteVideo]) -> some View { Group { if v.isEmpty { ContentUnavailableView("No Videos", systemImage: "film") .padding(.top, 60) } else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], alignment: .leading, spacing: 20) { ForEach(v, id: \.id) { ClientCard(video: $0) } }.padding(20) } } }
+    private func grid(_ v: [RemoteVideo]) -> some View { Group { if v.isEmpty { ContentUnavailableView("No Videos", systemImage: "film") .padding(.top, 60) } else { cards(v).padding(20) } } }
+    private func cards(_ v: [RemoteVideo]) -> some View { LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16, alignment: .top)], alignment: .leading, spacing: 20) { ForEach(v, id: \.id) { ClientCard(video: $0) } } }
 }
 struct ClientCard: View {
     @EnvironmentObject var model: ClientModel

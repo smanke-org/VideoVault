@@ -102,10 +102,11 @@ struct Shelf: View {
         let v = model.videos(list)
         VStack(alignment: .leading, spacing: 18) {
             Label(list.name, systemImage: list.symbol).font(.headline).foregroundStyle(.secondary)
-            ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 40) {
-                ForEach(v.prefix(20)) { Card(video: $0).frame(width: 400) }
-                if v.count > 20, let list = model.list(list.id) { NavigationLink(value: list) { VStack { Image(systemName: "square.grid.2x2").font(.largeTitle); Text("See All \(list.videos.count)") }.frame(width: 400, height: 225) }.buttonStyle(.card) }
-            }.padding(.vertical, 20) }.scrollClipDisabled().scrollIndicators(.hidden)
+            // Five full rows at most, so the playlists below stay in reach.
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: 4), spacing: 50) {
+                ForEach(v.prefix(v.count > 20 ? 19 : 20)) { Card(video: $0) }
+                if v.count > 20, let list = model.list(list.id) { NavigationLink(value: list) { VStack { Image(systemName: "square.grid.2x2").font(.largeTitle); Text("See All \(list.videos.count)") }.frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(16 / 9, contentMode: .fit) }.buttonStyle(.card) }
+            }.padding(.vertical, 20)
         }.focusSection()
     }
 }

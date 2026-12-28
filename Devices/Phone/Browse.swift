@@ -68,9 +68,11 @@ struct Shelf: View {
     @EnvironmentObject var model: PhoneModel
     let list: RemoteList
     var body: some View {
+        let v = model.videos(list), all = model.list(list.id) ?? list
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: model.list(list.id) ?? list) { HStack(spacing: 6) { Label(list.name, systemImage: list.symbol).font(.headline); Spacer(); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.contentShape(.rect) }.buttonStyle(.plain).padding(.horizontal, 16)
-            ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 14) { ForEach(model.videos(list).prefix(20)) { Card(video: $0).frame(width: 220) } }.padding(.horizontal, 16) }.scrollIndicators(.hidden)
+            NavigationLink(value: all) { HStack(spacing: 6) { Label(list.name, systemImage: list.symbol).font(.headline); Spacer(); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.contentShape(.rect) }.buttonStyle(.plain).padding(.horizontal, 16)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Biometry.cardWidth, maximum: 300), spacing: 14, alignment: .top)], alignment: .leading, spacing: 20) { ForEach(v.prefix(20)) { Card(video: $0) } }.padding(.horizontal, 16)
+            if v.count > 20 { NavigationLink(value: all) { Text("See All \(all.videos.count)").frame(maxWidth: .infinity) }.buttonStyle(.bordered).padding(.horizontal, 16).padding(.top, 6) }
         }
     }
 }
