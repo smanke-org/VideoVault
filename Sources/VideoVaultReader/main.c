@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
     if (r < (ssize_t)sizeof m) get((char *)&m + r, sizeof m - r); if (m.kind != W_CALL || m.len < sizeof a) return 1;
     get(&a, sizeof a); size_t more = m.len - sizeof a; char *x = more ? malloc(more + 1) : 0; if (more) { get(x, more); x[more] = 0; }
     drop(); if (!dec && m.op >= OP_SEEK_TO && m.op <= OP_CAPTION) return 1;
-    cm_src in = {src, a.name, 0}; cm_buf out = {0};
+    cm_src in = {src, a.name, 0}; if ((m.op == OP_PROBE || m.op == OP_IMPORT) && a.i[7]) in.io = io(2); cm_buf out = {0};
     switch (m.op) {
       case OP_PROBE: done_info(cm_probe(in, &info), &info); break;
       case OP_IMPORT: { refused = filled = 0; int e = cm_import(in, io(0), io(1), a.i[0], &info); if (flush() && e >= 0) e = AVERROR(EIO); done_info(e, &info); break; }   /* follows OP_PROBE in the same reader */

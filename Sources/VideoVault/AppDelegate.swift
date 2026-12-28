@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if !AppModel.isTest || !(TestEnv["APP_AGENT_SOCKET"] ?? "").isEmpty { AgentSocket.listen { AgentRouter.handle($0) } }
         guard !AppModel.isTest else { return }
         MenuHub.shared.start(menu: { [weak self] in let m = NSMenu(); self?.menuNeedsUpdate(m); return m }, icon: { Self.icon })
-        AutoUpdater.shared.appBusyReason = { AppModel.shared.queue.isBusy ? "an import is running" : AppModel.shared.host.isServing ? "a device is connected" : AppModel.shared.isOpen || PlayFromMac.isOpen ? "the library is unlocked" : nil }
+        AutoUpdater.shared.appBusyReason = { AppModel.shared.queue.isBusy ? "an import is running" : PlayFromMac.isSending ? "videos are being sent" : AppModel.shared.host.isReceiving ? "videos are arriving" : AppModel.shared.host.isServing ? "a device is connected" : AppModel.shared.isOpen || PlayFromMac.isOpen ? "the library is unlocked" : nil }
         AutoUpdater.shared.start(newInstall: AppModel.shared.library.state == .none)
     }
     private static var icon: NSImage? { let i = NSImage(systemSymbolName: "lock.rectangle.stack", accessibilityDescription: "VideoVault"); i?.isTemplate = true; return i }
@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let q = AppModel.shared.queue, open = AppModel.shared.isOpen
         func add(_ t: String, _ s: Selector?, on: Bool = true) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; i.isEnabled = on && s != nil; m.addItem(i) }
         add(q.isBusy ? (q.isPaused ? "Import paused" : "Importing \(q.items.count { !$0.isFinished }) videos") : open || PlayFromMac.isOpen ? "Unlocked" : "Locked", nil); m.addItem(.separator())
-        add("Open VideoVault", #selector(showMain)); add("Import…", #selector(importFiles), on: open); add("Lock Now", #selector(lockNow), on: open || PlayFromMac.isOpen); m.addItem(.separator())
+        add("Open VideoVault", #selector(showMain)); add("Import…", #selector(importFiles), on: AppModel.shared.canImport); add("Lock Now", #selector(lockNow), on: open || PlayFromMac.isOpen); m.addItem(.separator())
         add(UpdateAvailability.shared.pending.map { "Update to \($0)…" } ?? "Check for Updates…", #selector(checkForUpdates)); add("VideoVault Help", #selector(showHelp)); add("Settings…", #selector(showSettings)); add("About VideoVault", #selector(showAbout)); add("Our other apps…", #selector(otherApps)); m.addItem(.separator())
         add("Quit VideoVault", #selector(quit)); m.addItem(.separator()); add("VideoVault \(AppInfo.displayVersion)", nil)
     }
@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let m = AppModel.shared
         return switch i.action {
         case #selector(lockNow): m.isOpen || PlayFromMac.isOpen
-        case #selector(importFiles): m.isOpen
+        case #selector(importFiles): m.canImport
         case #selector(playVideo): m.isOpen && m.player == nil && m.selection.count == 1
         case #selector(playPause), #selector(skipBack), #selector(skipForward): m.player != nil || PlayFromMac.isPlaying
         case #selector(showInfo): m.isOpen && m.player == nil

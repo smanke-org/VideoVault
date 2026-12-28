@@ -1,3 +1,4 @@
+import MacClient
 import SwiftUI
 
 /// The update choices, as a section of General's grouped Form.
@@ -72,13 +73,13 @@ enum QuitConfirmation {
     static func reply() -> NSApplication.TerminateReply {
         let systemQuit = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
-        guard AppSettings.shared.confirmQuit || AppModel.shared.queue.isBusy, !confirmed, !systemQuit, !AppModel.isTest else { return .terminateNow }
+        guard AppSettings.shared.confirmQuit || AppModel.shared.queue.isBusy || PlayFromMac.isSending || AppModel.shared.host.isReceiving, !confirmed, !systemQuit, !AppModel.isTest else { return .terminateNow }
         let previousPolicy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.regular)
         defer { DispatchQueue.main.async { NSApp.setActivationPolicy(previousPolicy) } }
         let alert = NSAlert()
         alert.messageText = "Quit VideoVault?"
-        alert.informativeText = AppModel.shared.queue.isBusy ? "An import is still running. Quitting stops it, and the video being copied has to be imported again." : "The library locks when VideoVault quits."
+        alert.informativeText = AppModel.shared.queue.isBusy ? "An import is still running. Quitting stops it, and the video being copied has to be imported again." : PlayFromMac.isSending ? "Videos are still being sent to the other Mac. Quitting stops that." : AppModel.shared.host.isReceiving ? "Another Mac is still sending videos here. Quitting stops that, and they have to be sent again." : "The library locks when VideoVault quits."
         // Quit has no key, so Return does nothing: quitting takes a click, never a stray keystroke.
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit").keyEquivalent = ""

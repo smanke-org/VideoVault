@@ -9,16 +9,16 @@ import Testing
 private let fixtures = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VV_FIXTURES"] ?? "/nonexistent"), fm = FileManager.default, password = "correct horse battery"
 
 /// Stands in for an iPhone's Secure Enclave.
-private struct SoftKeys: PhoneKeys {
+struct SoftKeys: PhoneKeys {
     let a = P256.Signing.PrivateKey(), u = P256.KeyAgreement.PrivateKey()
     var approve: Data { a.publicKey.x963Representation }; var unlock: Data { u.publicKey.x963Representation }
     func sign(_ d: Data) throws -> Data { try a.signature(for: d).derRepresentation }
     func secret(with e: Data) throws -> SharedSecret { try u.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: e)) }
 }
 @MainActor private func until(_ s: Double, _ f: () -> Bool) async -> Bool { let e = Date().addingTimeInterval(s); while Date() < e { if f() { return true }; try? await Task.sleep(for: .milliseconds(20)) }; return f() }
-private func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); return false } catch { return true } }
+func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); return false } catch { return true } }
 
-@MainActor private final class Rig {
+@MainActor final class HostRig {
     static var next: UInt16 = 18_800
     let root = fm.temporaryDirectory.appending(path: "vvhost-\(UUID().uuidString)"), keys = SoftKeys(), phone: LinkIdentity, tv: LinkIdentity
     var phoneLink: HostLink!, tvLink: HostLink!, lib: Library, host: RemoteHost
@@ -50,7 +50,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
 
 @Suite(.serialized) @MainActor struct HostTests {
     @Test func convertedSoundIsWhatPlaysLive() async throws {
-        let r = try Rig(); defer { try? fm.removeItem(at: r.root) }; let l = r.lib
+        let r = try HostRig(); defer { try? fm.removeItem(at: r.root) }; let l = r.lib
         try await l.create(password: password, emergency: Passwords.newEmergencyWords(), firstLocation: r.root.appending(path: "disk"))
         let q = ImportQueue(l); q.convertSound = true; await q.add(["full.mkv", "h264wma.mkv", "movtext.mp4"].map { fixtures.appending(path: $0) }, to: l.locations[0].id); await q.finish()
         let dir = r.root.appending(path: "disk/VideoVault"); func names() -> Set<String> { Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.contains(".vv.") || $0.hasSuffix(".vv") } }
@@ -71,7 +71,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(names() == before); try await l.unlock(password: password); #expect(await until(5) { l.nextSound == id })
     }
     @Test func pairingAndUnlocking() async throws {
-        let r = try Rig(); try await r.ready(["full.mkv"]); #expect(r.lib.devices.map(\.name).sorted() == ["Den TV", "Test iPhone"])
+        let r = try HostRig(); try await r.ready(["full.mkv"]); #expect(r.lib.devices.map(\.name).sorted() == ["Den TV", "Test iPhone"])
         // A paired TV sees nothing until it's let in, and only with its own token.
         #expect(await fails { _ = try await r.tvLink.data("/s/none/library") })
         #expect(try await r.letIn(allow: false).denied)
@@ -87,7 +87,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     }
     /// After the Mac restarts, before anyone unlocks VideoVault there, a paired iPhone opens the library for itself and for a TV.
     @Test func servesAfterARestartWithNobodyUnlockingTheMac() async throws {
-        let r = try Rig(); try await r.ready(["longindex.mp4"]); let port = r.host.port, id = r.lib.videos[0].id
+        let r = try HostRig(); try await r.ready(["longindex.mp4"]); let port = r.host.port, id = r.lib.videos[0].id
         r.host.stop(); r.lib.lock(); await r.lib.settle()
         r.lib = try Library(folder: r.root.appending(path: "mac")); r.lib.slotMemory = 65_536; r.lib.slotPasses = 1; r.host = RemoteHost(r.lib, port: port); #expect(r.lib.state == .locked); r.host.start(); try? await Task.sleep(for: .milliseconds(500))
         await r.phoneLink.renew(); await r.tvLink.renew()
@@ -96,7 +96,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         await r.done()
     }
     @Test func strangersAreRefused() async throws {
-        let r = try Rig(); try await r.ready(); let at = ["127.0.0.1"], hostID = r.phoneLink.host
+        let r = try HostRig(); try await r.ready(); let at = ["127.0.0.1"], hostID = r.phoneLink.host
         // An unknown certificate doesn't get through the handshake, and neither does a Mac that isn't the paired one.
         let x = try LinkIdentity(.init()); #expect(await fails { _ = try await HostLink(me: x, host: hostID, port: r.host.port, hosts: at).data("/hello") })
         #expect(await fails { _ = try await HostLink(me: r.tv, host: x.id, port: r.host.port, hosts: at).data("/hello") })
@@ -119,7 +119,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     }
     /// An iPhone opens the library for itself, locked or not. No other device can answer for it.
     @Test func phonesOpenTheLibrary() async throws {
-        let r = try Rig(); try await r.ready(["movtext.mp4"]); let t = try await PhoneLink.open(r.phoneLink) { r.keys }, l: RemoteLibrary = try await r.phoneLink.call("/s/\(t)/library"); #expect(l.videos.count == 1)
+        let r = try HostRig(); try await r.ready(["movtext.mp4"]); let t = try await PhoneLink.open(r.phoneLink) { r.keys }, l: RemoteLibrary = try await r.phoneLink.call("/s/\(t)/library"); #expect(l.videos.count == 1)
         #expect(await fails { _ = try await r.tvLink.data("/s/\(t)/library") })
         #expect(await fails { _ = try await PhoneLink.open(r.phoneLink) { SoftKeys() } }); #expect(await fails { _ = try await PhoneLink.open(r.phoneLink) { throw LinkError.failed("Face ID") } })
         // A second iPhone doesn't see the first one's request and can't answer it.
@@ -132,7 +132,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     /// A device without a camera types the code. It finds the Mac by it, and nothing answers a wrong or old one.
     @Test func typedCodesPair() async throws {
         #expect(TypedCode.read("abcd-efgh jkmn") == "ABCDEFGHJKMN"); #expect(TypedCode.read("ABCD") == nil); #expect(TypedCode.read("ABCDEFGHJKM0") == nil); #expect(TypedCode.shown("ABCDEFGHJKMN") == "ABCD-EFGH-JKMN")
-        let r = try Rig(); try await r.ready(); let me = try LinkIdentity(.init()), at = NWEndpoint.hostPort(host: "127.0.0.1", port: .init(rawValue: r.host.port)!), keys = SoftKeys()
+        let r = try HostRig(); try await r.ready(); let me = try LinkIdentity(.init()), at = NWEndpoint.hostPort(host: "127.0.0.1", port: .init(rawValue: r.host.port)!), keys = SoftKeys()
         try r.host.startPairing(); let typed = r.host.typedCode; #expect(TypedCode.read(TypedCode.shown(typed)) == typed)
         #expect(await fails { _ = try await PhoneLink.find(TypedCode.new(), me: me, at: at, patience: 3) })
         var c = try await PhoneLink.find(typed, me: me, at: at); #expect(c.id == r.host.code?.id); #expect(c.secret == r.host.code?.secret); c.hosts = ["127.0.0.1"]; let code = c
@@ -141,21 +141,21 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     }
     /// The iPhone tells the TV which Mac it belongs to, so nothing has to be found on the network. A made-up message is ignored.
     @Test func tvHearsFromTheIPhone() async throws {
-        let r = try Rig(); try await r.ready(); let tv = try LinkIdentity(.init()), door = try TVDoor(), port = try #require(await door.start()), c = TVCode(name: "Attic TV", id: tv.id, secret: randomBytes(16), hosts: ["127.0.0.1"], port: port); door.expect(c)
+        let r = try HostRig(); try await r.ready(); let tv = try LinkIdentity(.init()), door = try TVDoor(), port = try #require(await door.start()), c = TVCode(name: "Attic TV", id: tv.id, secret: randomBytes(16), hosts: ["127.0.0.1"], port: port); door.expect(c)
         var bad = c; bad.secret = randomBytes(16); #expect(await !TVLink.tell(bad, r.phoneLink))
         try await PhoneLink.add(c, r.phoneLink, keys: r.keys); async let told = door.told(); #expect(await TVLink.tell(c, r.phoneLink)); let p = try #require(await told); #expect(p.port == r.host.port); #expect(p.hosts.contains("127.0.0.1"))
         let t: UnlockTicket = try await p.link(tv).call("/unlock/ask"), w: Waiting = try await r.phoneLink.call("/waiting"); #expect(w.asks.contains { $0.id == t.id }); door.stop(); #expect(await !TVLink.tell(c, r.phoneLink)); await r.done()
     }
     /// A TV is told about a PIN only when one is set and would work.
     @Test func pinIsOfferedOnlyWhenSet() async throws {
-        let r = try Rig(); try await r.ready(); func offered() async throws -> Bool? { try await (r.tvLink.call("/unlock/ask") as UnlockTicket).pin }
+        let r = try HostRig(); try await r.ready(); func offered() async throws -> Bool? { try await (r.tvLink.call("/unlock/ask") as UnlockTicket).pin }
         #expect(try await offered() == false); try r.lib.setPIN("246810"); #expect(try await offered() == true); r.host.pinAllowed = { false }; #expect(try await offered() == false); await r.done()
     }
     /// On a slow connection, playback starts with a version that fits, and Automatic stays within the chosen size.
     @Test func slowConnectionsStartSmall() async throws {
         #expect(StreamChoice("auto") == StreamChoice(.automatic)); #expect(StreamChoice("auto@900@720") == StreamChoice(.automatic, speed: 900, limit: 720)); #expect(StreamChoice(StreamChoice(.low, speed: 5, limit: 1080).path) == StreamChoice(.low, speed: 5, limit: 1080))
         for bad in ["", "auto@", "auto@1", "auto@-1@0", "auto@1@99999999", "auto@1@2@3", "best@1@1"] { #expect(StreamChoice(bad) == nil) }
-        let r = try Rig(); try await r.ready(["longindex.mp4"]); let v = r.lib.videos[0], t = try #require(try await r.letIn().token), at = "/s/\(t)/play/\(v.id)/"
+        let r = try HostRig(); try await r.ready(["longindex.mp4"]); let v = r.lib.videos[0], t = try #require(try await r.letIn().token), at = "/s/\(t)/play/\(v.id)/"
         func offered(_ c: String) async throws -> [(rate: Int, tall: Int, uri: String)] {
             let l = String(decoding: try await r.tvLink.data(at + c + "/master.m3u8"), as: UTF8.self).components(separatedBy: "\n")
             func n(_ s: String, _ k: String) -> Int { s.range(of: k).map { Int(s[$0.upperBound...].prefix { $0.isNumber }) ?? 0 } ?? 0 }
@@ -169,14 +169,14 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     }
     /// The picture in the library can be picked from any device that has it open.
     @Test func picturesCanBePicked() async throws {
-        let r = try Rig(); try await r.ready(["longindex.mp4"]); let id = r.lib.videos[0].id; try await r.lib.makeArtwork(id); let old = r.lib.videos[0], t = try #require(try await r.letIn().token); func near(_ a: Double?, _ b: Double) -> Bool { abs((a ?? -9) - b) < 0.1 }
+        let r = try HostRig(); try await r.ready(["longindex.mp4"]); let id = r.lib.videos[0].id; try await r.lib.makeArtwork(id); let old = r.lib.videos[0], t = try #require(try await r.letIn().token); func near(_ a: Double?, _ b: Double) -> Bool { abs((a ?? -9) - b) < 0.1 }
         try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 200, clip: false)); var v = r.lib.videos[0]; #expect(v.poster != nil && v.poster?.id != old.poster?.id && near(v.posterTime, 200) && v.clipStart == old.clipStart)
         try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 100, clip: true)); v = r.lib.videos[0]; #expect(near(v.posterTime, 200) && near(v.clipStart, 100))
         #expect(await fails { try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 99_000, clip: false)) }); #expect(await fails { try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: UUID(), at: 1, clip: false)) }); await r.done()
     }
     /// The first connections fail while iOS asks about the local network.
     @Test func pairingWaitsForTheNetwork() async throws {
-        let r = try Rig(); try await r.ready(); try r.host.startPairing(); var c = try #require(r.host.code); c.hosts = ["127.0.0.1"]; let to = c.port; c.port = 8797; let code = c, me = try LinkIdentity(.init()), keys = SoftKeys()
+        let r = try HostRig(); try await r.ready(); try r.host.startPairing(); var c = try #require(r.host.code); c.hosts = ["127.0.0.1"]; let to = c.port; c.port = 8797; let code = c, me = try LinkIdentity(.init()), keys = SoftKeys()
         #expect(await fails { _ = try await PhoneLink.pair(code, me: me, name: "Late", keys: keys, patience: 1) })
         async let p = PhoneLink.pair(code, me: me, name: "Late", keys: keys); try await Task.sleep(for: .seconds(2)); #expect(r.host.newPhone == nil)
         // The way to the Mac opens only now.
@@ -185,7 +185,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(await until(8) { r.host.newPhone != nil }); r.host.answerPhone(true); _ = try await p; #expect(r.lib.devices.contains { $0.id == me.id }); l.cancel(); await r.done()
     }
     @Test func strangersCantCrashOrLinger() async throws {
-        let r = try Rig(); try await r.ready(); let stranger = try LinkIdentity(.init()); #expect(await fails { _ = try await HostLink(me: stranger, host: r.lib.hostIdentity()!.id, port: r.host.port, hosts: ["127.0.0.1"]).data("/hello") })
+        let r = try HostRig(); try await r.ready(); let stranger = try LinkIdentity(.init()); #expect(await fails { _ = try await HostLink(me: stranger, host: r.lib.hostIdentity()!.id, port: r.host.port, hosts: ["127.0.0.1"]).data("/hello") })
         try r.host.startPairing(); let c = try #require(r.host.code), l = HostLink(me: stranger, host: c.id, port: c.port, hosts: ["127.0.0.1"])
         for n in [0, 64, 300, 40_000] { #expect(await fails { _ = try await l.data("/pair/phone", try JSONEncoder().encode(PhonePairing(name: "x", approve: Data(count: n), unlock: Data(count: n), proof: Data(count: 32)))) }) }
         #expect(r.host.code != nil && r.host.newPhone == nil)
@@ -196,7 +196,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         #expect(await until(12) { false } == false); _ = try await r.tvLink.data("/hello"); idle.forEach { $0.cancel() }; await r.done()
     }
     @Test func pinRemovalAndEmergency() async throws {
-        let r = try Rig(); try await r.ready(); #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "123456")) as UnlockResult) })
+        let r = try HostRig(); try await r.ready(); #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "123456")) as UnlockResult) })
         try r.lib.setPIN("246810"); #expect(try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "246810")) as UnlockResult).token != nil)
         for _ in 0..<5 { #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "000000")) as UnlockResult) }) }
         #expect(await fails { _ = try await (r.tvLink.call("/unlock/pin", PINEntry(pin: "246810")) as UnlockResult) })   // locked out, even when right
@@ -217,7 +217,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     nonisolated static let files = ["full.mkv", "movtext.mp4", "rec.ts", "hevc.ts", "old.avi", "old.wmv", "mpeg2.mpg", "web.webm", "av1.mkv", "edit.mov", "h264wma.mkv", "flash.flv", "x264avi.avi"]
     /// Every version of every format, put back together, has each picture once and in order, and sound of the right length.
     @Test(arguments: files) func pieces(_ name: String) async throws {
-        let r = try Rig(); defer { try? fm.removeItem(at: r.root) }; try await r.lib.create(password: password, emergency: Passwords.newEmergencyWords(), firstLocation: r.root.appending(path: "disk"))
+        let r = try HostRig(); defer { try? fm.removeItem(at: r.root) }; try await r.lib.create(password: password, emergency: Passwords.newEmergencyWords(), firstLocation: r.root.appending(path: "disk"))
         let q = ImportQueue(r.lib); await q.add([fixtures.appending(path: name)], to: r.lib.locations[0].id); await q.finish(); let v = r.lib.videos[0], l = r.lib
         let x = try #require(await l.bytes(v.index, of: v)), s = try Streamer(v, main: l.url(v.main, in: v.location)!, companion: v.companion.flatMap { l.url($0, in: v.location) }, index: x)
         func probe(_ d: Data, _ e: String) throws -> [Double] {
@@ -235,7 +235,7 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
     }
     /// Apple's own player, through the relay, as on the TV.
     @Test(arguments: ["full.mkv", "mpeg2.mpg", "web.webm"]) func applePlayer(_ name: String) async throws {
-        let r = try Rig(); try await r.ready([name]); let t = try #require(try await r.letIn().token), v = r.lib.videos[0]
+        let r = try HostRig(); try await r.ready([name]); let t = try #require(try await r.letIn().token), v = r.lib.videos[0]
         let relay = try Relay(r.tvLink, prefix: "/s/\(t)/play/"), port = try await relay.start()
         // Without the session's secret the relay forwards nothing.
         #expect(await fails { _ = try await URLSession(configuration: .ephemeral).data(from: URL(string: "http://127.0.0.1:\(port)/hello")!) })

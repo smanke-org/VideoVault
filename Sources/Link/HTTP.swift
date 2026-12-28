@@ -47,10 +47,10 @@ public final class HTTPStream: @unchecked Sendable {
         while buf.count < n { if try await !more() { throw LinkError.unreachable } }
         let d = Data(buf.prefix(n)); buf = Data(buf.dropFirst(n)); return d
     }
-    public func request() async throws -> HTTPRequest? {
+    public func request(limit: Int = 1 << 16) async throws -> HTTPRequest? {
         guard let (l, h) = try await head(limit: 16_384) else { return nil }
         let p = l.split(separator: " "); guard p.count == 3 else { throw LinkError.failed("Bad request") }
-        return HTTPRequest(method: String(p[0]), path: String(p[1]), body: try await body(h, limit: 1 << 16), keep: h["connection"]?.lowercased() != "close")
+        return HTTPRequest(method: String(p[0]), path: String(p[1]), body: try await body(h, limit: limit), keep: h["connection"]?.lowercased() != "close")
     }
     public func respond(_ status: Int, _ type: String = "application/json", _ d: Data = Data(), headOnly: Bool = false) async throws {
         try await send(Data("HTTP/1.1 \(status) \(status < 300 ? "OK" : "No")\r\nContent-Type: \(type)\r\nContent-Length: \(d.count)\r\nCache-Control: no-store\r\n\r\n".utf8) + (headOnly ? Data() : d))
@@ -111,6 +111,12 @@ public actor HostLink {
         } onCancel: { s.c.cancel() }
         good = true
         switch code { case 200, 204: return d; case 401: throw LinkError.locked; default: throw LinkError.refused(String(decoding: d, as: UTF8.self)) }
+    }
+    /// Sends a piece of a video. A piece says where it belongs, so sending it twice does no harm, and it can use a connection that's already there.
+    public func push<T: Decodable>(_ path: String, _ body: Data, _ t: T.Type = T.self) async throws -> T {
+        let s: HTTPStream; if let x = spare() { s = x } else { s = try await connect() }
+        let late = DispatchWorkItem { s.c.cancel() }; DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: late); defer { late.cancel() }
+        return try JSONDecoder().decode(T.self, from: try await ask(s, path, body, keep: true, patience: 60))
     }
     public func call<T: Decodable>(_ path: String, _ t: T.Type = T.self) async throws -> T { try JSONDecoder().decode(T.self, from: try await data(path)) }
     public func send<B: Encodable>(_ path: String, _ b: B) async throws { _ = try await data(path, try JSONEncoder().encode(b)) }

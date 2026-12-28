@@ -284,7 +284,9 @@ struct ImportRow: View {
             switch item.phase {
             case .copying, .verifying: ProgressView(value: item.progress).frame(width: 90); Button { model.queue.cancel(item.id) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Cancel this import")
             case .waiting: Button { model.queue.cancel(item.id) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Cancel this import")
+            case .duplicate where item.sealed != nil: EmptyView()
             case .duplicate: Button("Import Anyway") { model.queue.retry(item.id, allowDuplicate: true) }.controlSize(.small)
+            case .failed where item.sealed != nil, .cancelled where item.sealed != nil: EmptyView()   // the Mac that sent it can
             case .failed, .cancelled: Button("Try Again") { model.queue.retry(item.id) }.controlSize(.small)
             case .done: EmptyView()
             }

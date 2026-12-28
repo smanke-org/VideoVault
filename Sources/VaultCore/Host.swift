@@ -71,7 +71,7 @@ import UniformTypeIdentifiers
         timer = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tidy() } }
         listen()
     }
-    public func stop() {
+    public func stop() { receiving.removeAll();
         isOn = false; timer?.invalidate(); timer = nil; restart?.cancel(); listener?.cancel(); listener = nil; me = nil; cancelPairing(); tv = nil; endAll(); for (_, s) in links.values { s.c.cancel() }; links = [:]; asks = [:]
     }
     /// Nothing listens until a first device is being paired or has been.
@@ -107,9 +107,14 @@ import UniformTypeIdentifiers
         asks = asks.filter { now.timeIntervalSince($0.value.ask.at) < 180 }
         // A device that went quiet has left; it has to be let in again.
         for s in sessions where now.timeIntervalSince(s.seen) > 150 || now.timeIntervalSince(s.used) > 45 * 60 { end(s.id) }   // checking for changes doesn't count as use
+        receiving.tidy()
         for (k, v) in streams where now.timeIntervalSince(v.used) > 600 { v.s.stop(); streams[k] = nil }
         if sessions.isEmpty != (awake == nil) { if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil } else { awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiatedAllowingIdleSystemSleep], reason: "Playing on another device") } }
     }
+    /// Lets other Macs add videos, through this queue. `place` says where they go.
+    public func takesVideos(_ q: ImportQueue, place: @escaping () async throws -> UUID) { receiving.queue = q; receiving.place = place }
+    public var isReceiving: Bool { receiving.isBusy }
+    private lazy var receiving = Receiving(library)
     public var isPlayingSomewhere: Bool { sessions.contains { $0.playing.map { -$0.timeIntervalSinceNow < 90 } ?? false } }
     public func end(_ id: UUID) { sessions.removeAll { $0.id == id }; if sessions.isEmpty { stopStreams() } }
     public func endAll() { sessions = []; stopStreams() }
@@ -196,7 +201,7 @@ import UniformTypeIdentifiers
         do {
             while true {
                 let known = device(id) != nil; if known { door.met(c) }
-                let quiet = Self.hangUp(c, after: known ? 180 : 10), next = try? await s.request(); quiet.cancel(); guard let r = next else { break }
+                let quiet = Self.hangUp(c, after: known ? 180 : 10), next = try? await s.request(limit: known ? SendState.piece + 1024 : 1 << 16); quiet.cancel(); guard let r = next else { break }
                 if !known, !isPairing { break }
                 do {
                     guard let (type, d) = try await answer(id, r) else { try await s.respond(404, "text/plain", Data("Not found".utf8)); continue }
@@ -260,6 +265,11 @@ import UniformTypeIdentifiers
         case "picture":
             let b: PictureChange = try body(r), v = try video(b.video.uuidString); guard b.at.isFinite, b.at >= 0, b.at <= v.duration + 1 else { return nil }
             do { try await library.makeArtwork(v.id, at: b.clip ? v.posterTime : b.at, clipAt: b.clip ? b.at : v.clipStart) } catch { throw LinkError.refused("The picture couldn't be made. Try again in a moment.") }; return ok
+        case "send":   // only a device that could open the library by itself may add to it
+            guard d.kind == .phone else { return nil }; if p.count == 2, p[1] == "start" { return try json(try await receiving.start(body(r), from: d.id)) }
+            guard p.count >= 2, let u = UUID(uuidString: p[1]) else { return nil }; if p.count == 2 { return try json(receiving.look(u, from: d.id)) }
+            switch p[2] { case "end": return try json(try await receiving.end(u, from: d.id)); case "cancel": try receiving.cancel(u, from: d.id); return ok
+            default: guard let at = Int(p[2]), at >= 0 else { return nil }; return try json(try await receiving.take(u, at: at, r.body, from: d.id)) }
         case "report":
             let b: PlayReport = try body(r); guard b.seconds.isFinite, b.position.isFinite, b.seconds >= 0, b.position >= 0 else { return nil }
             var x = Play(device: d.name); x.id = b.play; x.date = min(b.started, Date()); x.seconds = min(b.seconds, 86_400); sessions[i].playing = Date(); try library.record(b.video, x, position: b.position); return ok

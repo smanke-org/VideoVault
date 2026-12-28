@@ -321,6 +321,8 @@ import LocalAuthentication
         }
     }
     var isImporting = false
+    /// Another Mac is sending a video.
+    var isReceiving = false
     /// How far the conversion that is running has come.
     @Published public internal(set) var soundProgress: Double?
     @Published var soundGate: (UUID, Gate)?
@@ -352,7 +354,7 @@ import LocalAuthentication
             switch r {
             case .saved:
                 status[id] = .connected; disputed.remove(id)
-                if !isImporting, uncleaned.remove(id) != nil { await Task.detached { Folder.removeUnfinished(dir) }.value }
+                if !isImporting, !isReceiving, uncleaned.remove(id) != nil { await Task.detached { Folder.removeUnfinished(dir) }.value }
             case .takenOver:
                 // Anyone who can write to the folder can change the readable part, so only a file this library's key opens counts.
                 let u = dir.appending(path: LibraryFile.name), real = await Task.detached { (try? LibraryFile.decode(Data(contentsOf: u), key: key)).map { $0.0.epoch > h.epoch || ($0.0.epoch == h.epoch && $0.0.host != h.host) } ?? false }.value

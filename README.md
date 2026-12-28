@@ -32,7 +32,7 @@ The iPhone, iPad, Apple TV and Vision Pro apps aren't in the download. They're b
 - **Library pictures:** right-click a playing video on the Mac, hold a finger on it on an iPhone or iPad, or use the picture button on an Apple TV.
 - **Vision Pro:** open the library with Optic ID and play in the system's player, in a window or an environment. Pairs with a typed code.
 - **Apple TV:** browse, rate and play from the Mac over an encrypted connection. Each session is approved with Face ID on the iPhone, which the TV can notify. A backup PIN is optional. Nothing is stored on the TV.
-- **Other Macs:** a Mac can play from the one that holds the library instead of holding its own. It pairs with a typed code and opens with Touch ID, or the login password on a Mac without it. Nothing is stored there.
+- **Other Macs:** a Mac can play from the one that holds the library instead of holding its own. It pairs with a typed code and opens with Touch ID, or the login password on a Mac without it. Nothing is stored there. It can also send its own videos to the library, encrypted all the way, and goes on by itself after a dropped connection.
 - **Sound:** every video starts muted, with an Unmute button on the picture.
 - **Settings sync:** settings follow you through iCloud. Only settings: never anything about the library, where it is, or which devices are paired.
 - **Command line and MCP:** `videovault status | lock | show | sync`. Nothing in it tells about the videos, and it can't unlock.

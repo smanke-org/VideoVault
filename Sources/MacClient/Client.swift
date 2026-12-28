@@ -16,6 +16,12 @@ import SwiftUI
     public static func start() { model.start() }
     public static func lock() { if model.isOpen { model.closed(nil) } }
     public static func unpair() { model.unpair() }
+    /// Sends videos to the library on the other Mac.
+    public static func send(_ urls: [URL]) { guard model.isOpen, !urls.isEmpty else { return }; Task { await model.sender.add(urls) } }
+    public static var isSending: Bool { model.sender.isBusy }
+    public static func testSent() -> [String] { model.sender.items.map { "\($0.phase)" } }
+    /// Set by the app: the same panel as for importing here.
+    public static var choose: () -> Void = {}
     public static func toggle() { if let p = model.playing { if p.paused { p.player.play() } else { p.player.pause() } } }
     public static func skip(_ s: Double) { model.playing?.skip(s) }
     public static var videoCount: Int { model.library?.videos.count ?? 0 }
@@ -35,6 +41,13 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
     @Published var busy: String?
     @Published var check: String?
     private var started = false
+    /// Videos on their way to the library. Locking only hides them; the way in stays until they're done.
+    let sender = Sender(); private var kept: String?
+    override init() {
+        super.init(); sender.arrived = { [weak self] in Task { await self?.refresh() } }; sender.idle = { [weak self] in self?.release() }
+    }
+    override func keeps(_ t: String) -> Bool { if sender.isBusy { kept = t; return true }; return false }
+    private func release() { if let t = kept, let link { kept = nil; Task { _ = try? await link.data("/s/\(t)/lock") } } }
     func start() {
         guard !started else { return }; started = true
         do { me = try Store.identity() } catch { note = error.localizedDescription; return }
@@ -52,9 +65,9 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
             let p = try await PhoneLink.pair(h, me: me, name: "\(Host.current().localizedName ?? "Mac") (Mac)", keys: k); Store.paired = p; link = p.link(me); isPaired = true; Debug.log("PAIRED"); if Debug.env("VV_TYPED") != nil { Task { try? await Task.sleep(for: .milliseconds(300)); self.open() } }
         }
     }
-    func open() { run("Opening…") { [self] in guard let link else { return }; let t = try await PhoneLink.open(link) { try await TouchKeys.confirmed() }; enter(t); isOpen = true } }
+    func open() { run("Opening…") { [self] in guard let link else { return }; let t = try await PhoneLink.open(link) { try await TouchKeys.confirmed() }; release(); enter(t); isOpen = true; sender.use(link, token: t) } }
     override func closed(_ why: String?) { super.closed(why); isOpen = false; PlayFromMac.onPlaying(false, .zero) }
-    func unpair() { if isOpen { closed(nil) }; Store.reset(); link = nil; isPaired = false; me = try? Store.identity() }
+    func unpair() { sender.forget(); if isOpen { closed(nil) }; Store.reset(); link = nil; isPaired = false; me = try? Store.identity() }
 }
 
 struct ClientRoot: View {
@@ -64,7 +77,7 @@ struct ClientRoot: View {
         Group {
             if !model.isPaired { PairPage(back: back) } else if !model.isOpen { ClosedPage(back: back) } else {
                 ZStack {
-                    ClientLibrary().opacity(model.playing == nil ? 1 : 0).disabled(model.playing != nil).accessibilityHidden(model.playing != nil)
+                    ClientLibrary(sender: model.sender).opacity(model.playing == nil ? 1 : 0).disabled(model.playing != nil).accessibilityHidden(model.playing != nil)
                     if let p = model.playing { ClientPlayer(playing: p).id(p.id) }
                 }
             }
@@ -101,7 +114,7 @@ private struct ClosedPage: View {
     @EnvironmentObject var model: ClientModel
     var body: some View {
         Page(symbol: "lock.fill", title: "Library Locked") {
-            Text("Your library is on another Mac.").foregroundStyle(.secondary)
+            Text("Your library is on another Mac.").foregroundStyle(.secondary); SendingNote(sender: model.sender)
             Button { model.open() } label: { Label(TouchKeys.hasTouchID ? "Open with Touch ID" : "Open", systemImage: TouchKeys.hasTouchID ? "touchid" : "lock.open") }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction).disabled(model.busy != nil)
             if model.busy != nil { ProgressView().controlSize(.small) }
             if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
@@ -111,7 +124,7 @@ private struct ClosedPage: View {
 }
 
 struct ClientLibrary: View {
-    @EnvironmentObject var model: ClientModel
+    @EnvironmentObject var model: ClientModel; @ObservedObject var sender: Sender; @State private var targeted = false
     @State private var chosen: String? = "home"
     @State private var search = ""
     private var found: [RemoteVideo] { (model.library?.videos ?? []).filter { v in v.title.localizedStandardContains(search) || v.tags.contains { $0.localizedStandardContains(search) } } }
@@ -126,7 +139,10 @@ struct ClientLibrary: View {
                 else if let l = chosen.flatMap(model.list) { grid(model.videos(l)) }
                 else { LazyVStack(alignment: .leading, spacing: 24) { ForEach(model.shelves, id: \.id) { l in VStack(alignment: .leading, spacing: 8) { Text(l.name).font(.title2.bold()).padding(.horizontal, 20); ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 16) { ForEach(model.videos(l), id: \.id) { ClientCard(video: $0).frame(width: 220) } }.padding(.horizontal, 20) }.scrollIndicators(.never) } } }.padding(.vertical, 16) }
             }
-            .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)") }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !sender.items.isEmpty { VStack(spacing: 0) { Divider(); SendPanel(sender: sender) }.background(.bar) } }
+            .overlay { if targeted { RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
+            .dropDestination(for: URL.self) { u, _ in PlayFromMac.send(u); return true } isTargeted: { targeted = $0 }
+            .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)") }
         }
     }
     private func grid(_ v: [RemoteVideo]) -> some View { Group { if v.isEmpty { ContentUnavailableView("No Videos", systemImage: "film") .padding(.top, 60) } else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], alignment: .leading, spacing: 20) { ForEach(v, id: \.id) { ClientCard(video: $0) } }.padding(20) } } }

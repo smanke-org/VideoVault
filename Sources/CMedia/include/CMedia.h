@@ -22,8 +22,8 @@ int cm_reader_escapes(const char *file);
 #ifdef DEBUG
 void cm_patience(int ms);   ///< how long a silent reader is waited for
 #endif
-/// An original, opened by the app for reading. `name` only carries the file extension, as a hint.
-typedef struct { int fd; const char *name; cm_pool *pool; } cm_src;
+/// An original, opened by the app for reading, or one that came in encrypted and is read through `io` (then fd is -1). `name` only carries the file extension, as a hint.
+typedef struct { int fd; const char *name; cm_pool *pool; cm_io io; } cm_src;
 
 enum { CM_VIDEO = 0, CM_AUDIO = 1, CM_SUBTITLE = 2, CM_FONT = 3 };
 enum { CM_NOT_STORED = -1, CM_MAIN = 0, CM_COMPANION = 1 };

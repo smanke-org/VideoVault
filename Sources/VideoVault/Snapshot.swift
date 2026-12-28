@@ -36,6 +36,13 @@ enum Snapshot {
         if e("VV_TYPED") == nil { await window(w, "30-client-pair", out); return }
         for _ in 0..<150 { if PlayFromMac.videoCount > 0 { break }; try? await Task.sleep(for: .milliseconds(200)) }
         print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount) serving \(AppModel.shared.host.isServing)"); await window(w, "31-client-library", out)
+        if let f = e("VV_SEND") {   // videos go the other way first
+            let at = Date(); PlayFromMac.send(f.split(separator: ",").map { URL(fileURLWithPath: String($0)) }); try? await Task.sleep(for: .seconds(1)); await window(w, "34-client-sending", out)
+            if e("VV_SEND_LOCKED") != nil { AppModel.shared.lock(); await window(w, "35-client-locked-sending", out) }
+            for _ in 0..<600 where PlayFromMac.isSending { try? await Task.sleep(for: .milliseconds(100)) }
+            print(String(format: "CLIENT sent in %.1f s", -at.timeIntervalSinceNow), PlayFromMac.testSent()); if e("VV_SEND_LOCKED") != nil { return }
+            await window(w, "36-client-sent", out); print("CLIENT videos \(PlayFromMac.videoCount)")
+        }
         PlayFromMac.testPlay(); try? await Task.sleep(for: .seconds(4)); await window(w, "32-client-player", out); print("CLIENT", PlayFromMac.testLine())
         PlayFromMac.testUnmute(); try? await Task.sleep(for: .seconds(1)); print("CLIENT", PlayFromMac.testLine())
         for _ in 0..<40 where !PlayFromMac.testDone { try? await Task.sleep(for: .milliseconds(500)) }
@@ -95,6 +102,7 @@ enum Snapshot {
         // A library file on the drive that this library can't confirm: same length, another owner's numbers.
         let theirs = URL(fileURLWithPath: l.locations[0].path).appending(path: "library.vvault"); await l.syncNow(); var raw = try Data(contentsOf: theirs)
         if let r = raw.range(of: Data("\"epoch\":1".utf8)) { raw.replaceSubrange(r, with: Data("\"epoch\":9".utf8)); try raw.write(to: theirs); await l.syncNow(); SettingsWindow.shared.show(tab: "Storage"); await shot(SettingsWindow.shared.window, "09b-replaced", out); print("disputed: \(l.disputed.count) \(l.state)"); try await l.putBack(l.locations[0].id); print("put back: \(l.disputed.count)") } else { print("NO EPOCH") }
+        await host(RemoveVideosSheet(), "10-remove-videos", out)
         await host(ChangeSheet(words: false) {}, "10-change-password", out, NSSize(width: 440, height: 320))
         HelpWindow.shared.show(topic: "passwords"); await shot(HelpWindow.shared.window, "11-help", out); AppInfo.showAbout(); await shot(NSApp.windows.first { $0.title.contains("About") }, "12-about", out)
         m.lock(); await shot(main, "13-locked", out); print("locked: \(l.state) videos in memory: \(l.videos.count)")

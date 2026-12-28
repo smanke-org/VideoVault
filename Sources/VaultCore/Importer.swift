@@ -2,6 +2,7 @@ import CMedia
 import Combine
 import CryptoKit
 import Foundation
+import Link
 
 /// Carries pause and cancel into the media code, which runs on its own thread.
 final class Gate: @unchecked Sendable {
@@ -42,15 +43,12 @@ final class ReadBox { let r: VaultReader, gate: Gate?, progress: ((Int) -> Void)
 private func text<T>(_ t: T) -> String { withUnsafeBytes(of: t) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } }
 
 enum Media {
-    static let extensions: Set<String> = ["mkv", "mp4", "m4v", "mov", "avi", "wmv", "asf", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "webm", "flv", "f4v", "3gp", "3g2", "ogv", "ogm", "divx", "mxf", "rm", "rmvb", "mk3d", "m2v", "dv", "wtv", "nut", "y4m"]
-
     /// Enough of the file to recognize it again without reading all of it.
     static func fingerprint(_ url: URL) throws -> (Data, Int) {
-        let f = try FileHandle(forReadingFrom: url); defer { try? f.close() }
-        let size = Int(try f.seekToEnd()), part = 262_144; var h = SHA256(); withUnsafeBytes(of: UInt64(size).littleEndian) { h.update(bufferPointer: $0) }
-        for i in 0..<16 { try f.seek(toOffset: UInt64(max(0, size - part) / 15 * i)); h.update(data: try f.read(upToCount: part) ?? Data()) }
-        return (Data(h.finalize()), size)
+        let f = try FileHandle(forReadingFrom: url); defer { try? f.close() }; let size = Int(try f.seekToEnd())
+        return (try VideoFiles.fingerprint(size: size) { try f.seek(toOffset: UInt64($0)); return try f.read(upToCount: $1) ?? Data() }, size)
     }
+    static func fingerprint(_ r: VaultReader) throws -> Data { try VideoFiles.fingerprint(size: r.length) { $0 < r.length ? try r.read(at: $0, max: $1) : Data() } }
     static func message(_ r: Int32, _ gate: Gate) -> Error {
         if let e = gate.error { return e }
         let e = String(cString: cm_err(r)); if r == CM_GONE { return VaultError.media("This file is damaged in a way that stopped the video reader, so it wasn't imported.") }
@@ -60,11 +58,13 @@ enum Media {
     struct Stored { var main: StoredFile, companion: StoredFile?, index: StoredFile, container: Video.Container, duration: Double, tracks: [Track], chapters: [Chapter] }
 
     /// Copies, saves, reads back and compares one file. On any problem nothing is left behind.
-    static func store(_ src: URL, size: Int, in dir: URL, gate: Gate, phase: @escaping (ImportItem.Phase, Double) -> Void) throws -> Stored {
+    static func store(_ src: URL, sealed: StoredFile? = nil, named: String? = nil, size: Int, in dir: URL, gate: Gate, phase: @escaping (ImportItem.Phase, Double) -> Void) throws -> Stored {
         // The reader gets the open file, never its name or a way to open another.
-        let fd = open(src.path, O_RDONLY | O_CLOEXEC); guard fd >= 0 else { throw posix("This file couldn't be opened") }; defer { close(fd) }
-        let pool = ReaderPool(), hint = strdup("x." + String(src.pathExtension.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))); defer { free(hint); withExtendedLifetime(pool) {} }
-        let from = cm_src(fd: fd, name: hint, pool: pool.p); var info = cm_info(); defer { cm_info_free(&info) }
+        let fd = sealed == nil ? open(src.path, O_RDONLY | O_CLOEXEC) : -1; guard fd >= 0 || sealed != nil else { throw posix("This file couldn't be opened") }; defer { if fd >= 0 { close(fd) } }
+        // One that came from another Mac is encrypted already, and is read piece by piece like a stored video.
+        let box = try sealed.map { ReadBox(try VaultReader(url: src, file: $0, ahead: 4), gate: gate) }; defer { withExtendedLifetime(box) {} }
+        let pool = ReaderPool(), hint = strdup("x." + String(((named ?? src.lastPathComponent) as NSString).pathExtension.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))); defer { free(hint); withExtendedLifetime(pool) {} }
+        let from = cm_src(fd: fd, name: hint, pool: pool.p, io: box?.io ?? cm_io()); var info = cm_info(); defer { cm_info_free(&info) }
         var r = cm_probe(from, &info); guard r >= 0 else { throw message(r, gate) }
         let need = Int64(size) + Int64(size / 50) + 200_000_000
         if let free = Folder.freeSpace(dir), free < need { throw VaultError.noSpace(needed: need, free: free) }
@@ -126,7 +126,9 @@ public struct ImportItem: Identifiable, Equatable, Sendable {
     public var phase: Phase = .waiting, progress = 0.0, allowDuplicate = false
     /// Tracks the library couldn't keep, so the user knows before removing an original.
     public var notStored: [String] = []
-    public var name: String { url.lastPathComponent }
+    /// Came from another Mac: `url` is then an encrypted copy that goes away afterward.
+    public var sealed: StoredFile?, given: String?
+    public var name: String { given ?? url.lastPathComponent }
     public var isFinished: Bool { switch phase { case .waiting, .copying, .verifying: false; default: true } }
 }
 
@@ -142,25 +144,21 @@ public struct ImportItem: Identifiable, Equatable, Sendable {
 
     /// Files and folders dropped together are one import, which is what the Last Import playlist shows.
     public func add(_ urls: [URL], to location: UUID) async {
-        let files = await Task.detached { () -> [URL] in
-            var out: [URL] = []
-            for u in urls {
-                var dir: ObjCBool = false; guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir) else { continue }
-                if !dir.boolValue { out.append(u); continue }
-                let e = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
-                while let f = e?.nextObject() as? URL { if Media.extensions.contains(f.pathExtension.lowercased()), (try? f.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { out.append(f) } }
-            }
-            return out.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        }.value
+        let files = await Task.detached { VideoFiles.expand(urls) }.value
         let batch = UUID(); target[batch] = location; items += files.map { ImportItem(url: $0, batch: batch) }; start()
     }
     private var target: [UUID: UUID] = [:]
+    /// One that another Mac sent.
+    func add(sealed f: StoredFile, at u: URL, name: String, batch: UUID, to location: UUID, allowDuplicate: Bool) -> UUID {
+        target[batch] = location; var i = ImportItem(url: u, batch: batch); i.sealed = f; i.given = name; i.allowDuplicate = allowDuplicate; items.append(i); start(); return i.id
+    }
 
     public func pause(_ p: Bool) { isPaused = p; gate?.set(paused: p) }
-    public func cancel(_ id: UUID) { guard let i = items.firstIndex(where: { $0.id == id }), !items[i].isFinished else { return }; if id == current { gate?.cancel() } else { items[i].phase = .cancelled } }
+    public func cancel(_ id: UUID) { guard let i = items.firstIndex(where: { $0.id == id }), !items[i].isFinished else { return }; if id == current { gate?.cancel() } else { items[i].phase = .cancelled; drop(items[i]) } }
+    private func drop(_ i: ImportItem) { if i.sealed != nil { try? FileManager.default.removeItem(at: i.url) } }
     public func cancelAll() { for i in items { cancel(i.id) }; if isPaused { pause(false) } }
     public func clearFinished() { items.removeAll(where: \.isFinished) }
-    public func retry(_ id: UUID, allowDuplicate: Bool = false) { guard let i = items.firstIndex(where: { $0.id == id }), items[i].isFinished else { return }; items[i].phase = .waiting; items[i].progress = 0; items[i].allowDuplicate = allowDuplicate; start() }
+    public func retry(_ id: UUID, allowDuplicate: Bool = false) { guard let i = items.firstIndex(where: { $0.id == id }), items[i].isFinished, items[i].sealed == nil else { return }; items[i].phase = .waiting; items[i].progress = 0; items[i].allowDuplicate = allowDuplicate; start() }
     /// Used by tests and before quitting.
     public func finish() async { while let r = runner { await r.value; await Task.yield() } }
 
@@ -169,18 +167,18 @@ public struct ImportItem: Identifiable, Equatable, Sendable {
     private func set(_ id: UUID, _ p: ImportItem.Phase, _ x: Double = 0) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].phase = p; items[i].progress = x } }
 
     private func run(_ item: ImportItem) async {
-        let g = Gate(); g.set(paused: isPaused); gate = g; current = item.id; defer { gate = nil; current = nil }
+        let g = Gate(); g.set(paused: isPaused); gate = g; current = item.id; defer { gate = nil; current = nil; drop(item) }
         set(item.id, .copying)
         do {
             await library.syncNow()   // notices here if another Mac took over
             guard library.state == .open else { throw library.state == .moved ? VaultError.movedToAnotherMac : VaultError.locked }
             let loc = target[item.batch] ?? UUID(); guard let dir = library.directory(loc) else { throw VaultError.unavailable(library.name(loc)) }
-            let src = item.url, (print, size) = try await Task.detached { try Media.fingerprint(src) }.value
+            let src = item.url, sealed = item.sealed, name = item.name; let (print, size) = try await Task.detached { if let sealed { return (try Media.fingerprint(VaultReader(url: src, file: sealed)), sealed.length) }; return try Media.fingerprint(src) }.value
             if !item.allowDuplicate, let v = library.videos.first(where: { $0.fingerprint == print }) { set(item.id, .duplicate(v.title)); return }
             let id = item.id; nonisolated(unsafe) var last = Date.distantPast
-            let s = try await Task.detached { [weak self] in try Media.store(src, size: size, in: dir, gate: g) { p, x in
+            let s = try await Task.detached { [weak self] in try Media.store(src, sealed: sealed, named: name, size: size, in: dir, gate: g) { p, x in
                 guard -last.timeIntervalSinceNow > 0.1 else { return }; last = Date(); Task { @MainActor in if self?.current == id { self?.set(id, p, x) } } } }.value
-            var v = Video(id: UUID(), title: src.deletingPathExtension().lastPathComponent, originalName: src.lastPathComponent, added: Date(), batch: item.batch, location: loc, container: s.container, duration: s.duration,
+            var v = Video(id: UUID(), title: (name as NSString).deletingPathExtension, originalName: name, added: Date(), batch: item.batch, location: loc, container: s.container, duration: s.duration,
                           main: s.main, companion: s.companion, index: s.index, tracks: s.tracks, chapters: s.chapters, fingerprint: print)
             v.wantsSound = convertSound && v.needsSound
             do { try library.add(v) } catch { for f in v.files { try? FileManager.default.removeItem(at: dir.appending(path: f.fileName)) }; throw error }

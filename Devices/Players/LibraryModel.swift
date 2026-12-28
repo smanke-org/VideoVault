@@ -41,12 +41,14 @@ import Link
         }
     }
     func used() { lastUse = Date() }
+    /// Whether something still needs the way in after the window is locked.
+    func keeps(_ t: String) -> Bool { false }
     /// Forgets everything shown and tells the Mac.
     func leave() {
         playing?.close(); playing = nil; watch?.cancel(); watch = nil; relay?.stop(); relay = nil; library = nil; byID = [:]; art.clear()
         let t = token, l = link; token = ""; speed = nil; if !t.isEmpty, let l {
-            let left = Array(unsent.values); unsent = [:]; let b = UIApplication.shared.beginBackgroundTask()
-            Task { for r in left { try? await l.send("/s/\(t)/report", r) }; _ = try? await l.data("/s/\(t)/lock"); UIApplication.shared.endBackgroundTask(b) } }
+            let left = Array(unsent.values), keep = keeps(t); unsent = [:]; let b = UIApplication.shared.beginBackgroundTask()
+            Task { for r in left { try? await l.send("/s/\(t)/report", r) }; if !keep { _ = try? await l.data("/s/\(t)/lock") }; UIApplication.shared.endBackgroundTask(b) } }
     }
 
     // MARK: The library

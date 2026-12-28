@@ -1,3 +1,4 @@
+import MacClient
 import SwiftUI
 import VaultCore
 
@@ -45,7 +46,7 @@ struct GeneralSettings: View {
             AppearancePicker(onChange: {}); Toggle("Ask before quitting", isOn: $settings.confirmQuit)
         } header: { Text("VideoVault") } footer: { if !settings.showInDock && !settings.showInMenuBar { Caption(AppPresence.hiddenEverywhereNote(appName: "VideoVault", settingsName: "its window")) } }
         Section("Library") {
-            Picker("This Mac", selection: $settings.playsFromMac) { Text("Holds the library").tag(false); Text("Plays from another Mac").tag(true) }.disabled(AppModel.shared.queue.isBusy)
+            Picker("This Mac", selection: $settings.playsFromMac) { Text("Holds the library").tag(false); Text("Plays from another Mac").tag(true) }.disabled(AppModel.shared.queue.isBusy || PlayFromMac.isSending)
             Caption(settings.playsFromMac ? "The library stays on the other Mac. Pair with it in the main window. A library already on this Mac is kept, locked, and not shared while this is chosen." : "Your devices, and your other Macs, can play from this one once they're paired in Devices.")
         }
         Section("Thumbnails") { Picker("When pointing at a video", selection: $settings.playClips) { Text("Play a short clip").tag(true); Text("Show the picture only").tag(false) }; Caption("Right-click a video to choose differently for that one. Clips are silent.") }
@@ -113,6 +114,7 @@ struct StorageSettings: View {
     @State private var error: String?
     @State private var restoring = false
     @State private var handing = false
+    @State private var clearing = false
     private func attempt(_ f: @escaping () async throws -> Void) { error = nil; Task { do { try await f() } catch { self.error = error.localizedDescription } } }
     var body: some View {
         if !model.isOpen { Section { Caption("Unlock the library to see where its videos are stored.") } } else {
@@ -137,6 +139,10 @@ struct StorageSettings: View {
                 Button("Add Location…") { if let u = AppModel.chooseFolder("Choose a folder on this Mac, an external drive, or a network drive.") { attempt { try await l.addLocation(u) } } }
                 Notice(text: error)
             } header: { Text("Locations") }
+            Section("Videos") {
+                LabeledContent("\(l.videos.count) \(l.videos.count == 1 ? "video" : "videos"), \(Int64(l.videos.reduce(0) { $0 + $1.sizeOnDisk }).formatted(.byteCount(style: .file)))") { Button("Remove Videos…") { clearing = true }.disabled(l.videos.isEmpty) }
+                    .sheet(isPresented: $clearing) { RemoveVideosSheet().environmentObject(model) }
+            }
             Section {
                 if let b = l.backup {
                     VStack(alignment: .leading, spacing: 2) { Text(b.place.name); Caption(b.place.path); Caption(l.backupProgress.map { "Backing up \($0.done) of \($0.of)…" } ?? (b.last.map { "Last backed up \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not backed up yet") + (l.isBackupConnected ? "" : " · Not connected")) }

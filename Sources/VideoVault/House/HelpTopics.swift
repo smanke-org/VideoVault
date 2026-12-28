@@ -46,6 +46,7 @@ extension Help {
             .text("The library can use several places at once: this Mac, external drives, and network drives. Each gets a folder named VideoVault. Leave that folder as it is; someone looking at it sees only the number of files, their sizes and their dates."),
             .text("When a drive isn't connected, its videos stay in the list, dimmed, and come back when it does."),
             .text("If you moved the folder and VideoVault can't find it, choose Locate in Settings › Storage."),
+            .text("To clear out videos, choose Remove Videos in Settings › Storage. It lists everything in the library with its size, so you can pick several at once. You can also right-click a video in the library and choose Delete. Removed videos are gone for good; your original files aren't touched."),
         ]),
         HelpTopic(id: "devices", title: "iPhone, iPad, Vision Pro and Apple TV", symbol: "appletv", blocks: [
             .text("Your iPhone, iPad, Apple Vision Pro and Apple TVs play from this Mac. An iPhone, iPad or Vision Pro opens the library with Face ID, Touch ID or Optic ID, and lets Apple TVs in. Nothing is stored on any of them, and nothing goes to the cloud."),
@@ -78,7 +79,9 @@ extension Help {
         ]),
         HelpTopic(id: "play-from-mac", title: "Playing from Another Mac", symbol: "desktopcomputer.and.macbook", blocks: [
             .text("One Mac holds the library. Your other Macs can play from it: open VideoVault there, choose Play from Another Mac (or Settings › General › This Mac), and type the code that the Mac with the library shows in Settings › Devices when you click Pair a Device."),
-            .text("Opening the library takes Touch ID on the Mac you're using. A Mac without Touch ID asks for its login password. Nothing is stored there. You can play, search, rate and choose library pictures; importing and organizing happen on the Mac that holds the library."),
+            .text("Opening the library takes Touch ID on the Mac you're using. A Mac without Touch ID asks for its login password. Nothing is stored there. You can play, search, rate, choose library pictures and add videos; organizing and removing them happens on the Mac that holds the library."),
+            .text("To add videos from this Mac, drag them into the window or click +. They travel encrypted and are stored encrypted there, in the place chosen in that Mac's Settings › Storage. Your originals aren't changed. While one arrives, that place needs room for it twice."),
+            .text("If the connection drops, sending goes on where it stopped. You can lock the window meanwhile; videos keep going. If the other Mac was closed or the library was locked there, open the library again to go on."),
             .tip("If the Macs can't find each other, type the other Mac's address under the code. Away from home, connect to your VPN first."),
         ]),
         HelpTopic(id: "another-mac", title: "Moving to Another Mac", symbol: "macbook.and.iphone", blocks: [

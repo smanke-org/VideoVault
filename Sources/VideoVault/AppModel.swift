@@ -1,6 +1,7 @@
 import MacClient
 import AppKit
 import Combine
+import Link
 import LocalAuthentication
 import VaultCore
 
@@ -43,7 +44,13 @@ final class AppModel: ObservableObject {
 
     func start() {
         // An iPhone can open the library for a TV. This Mac's own window stays locked.
-        host.willOpen = { [weak self] in self?.isCovered = $0 }; host.pinAllowed = { [weak self] in self?.isCovered == false }; applyHost()
+        host.willOpen = { [weak self] in self?.isCovered = $0 }
+        host.takesVideos(queue) { [weak self] in
+            guard let self else { throw LinkError.unreachable }; if self.importLocation == nil { await self.library.refreshLocations() }
+            guard let l = self.importLocation else { throw LinkError.refused("The location for new videos isn't connected to the Mac with the library.") }; return l.id
+        }
+        PlayFromMac.choose = { [weak self] in self?.chooseFiles() }
+         host.pinAllowed = { [weak self] in self?.isCovered == false }; applyHost()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in self?.lastUse = Date(); return e }
         let ws = NSWorkspace.shared.notificationCenter
         ws.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in self?.host.endAll(); self?.lock() }.store(in: &watchers)
@@ -139,7 +146,9 @@ final class AppModel: ObservableObject {
         if let id = AppSettings.shared.importTo, library.locations.contains(where: { $0.id == id }) { return ready.first { $0.id == id } }
         return ready.max { (library.free[$0.id] ?? 0) < (library.free[$1.id] ?? 0) }
     }
+    var canImport: Bool { AppSettings.shared.playsFromMac ? PlayFromMac.isOpen : isOpen }
     func importFiles(_ urls: [URL]) {
+        if AppSettings.shared.playsFromMac { return PlayFromMac.send(urls) }
         guard isOpen, !urls.isEmpty else { return }
         Task {
             if importLocation == nil { await library.refreshLocations() }   // just unlocked, or just plugged in
@@ -149,7 +158,7 @@ final class AppModel: ObservableObject {
         }
     }
     func chooseFiles() {
-        guard isOpen else { return MainWindow.shared.show() }
+        guard canImport else { return MainWindow.shared.show() }
         let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.canChooseDirectories = true; p.prompt = "Import"; p.message = "Choose videos or folders to import. The originals aren't changed."
         if p.runModal() == .OK { importFiles(p.urls) }
     }

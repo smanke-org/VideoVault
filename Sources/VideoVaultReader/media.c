@@ -29,12 +29,13 @@ static int fits(int container, enum AVCodecID id) { return avformat_query_codec(
 
 /* Some films name their HDR colors only in the picture data, not in the file's header. Decode one picture to find out; the copy then says so in its own header. */
 /* The original comes as an open file. Reading by position keeps each opening apart. */
-typedef struct { int fd; int64_t at, size; } from;
-static int frd(void *o, uint8_t *b, int n) { from *f = o; ssize_t r = pread(f->fd, b, n, f->at); if (r > 0) f->at += r; return r == 0 ? AVERROR_EOF : r < 0 ? AVERROR(errno) : (int)r; }
+typedef struct { int fd; cm_io io; int64_t at, size; } from;
+static int frd(void *o, uint8_t *b, int n) { from *f = o; if (f->io.read && f->io.seek(f->io.ctx, f->at, SEEK_SET) < 0) return AVERROR(EIO); errno = EIO; ssize_t r = f->io.read ? f->io.read(f->io.ctx, b, n) : pread(f->fd, b, n, f->at); if (r > 0) f->at += r; return r == 0 ? AVERROR_EOF : r < 0 ? AVERROR(errno) : (int)r; }
 static int64_t fsk(void *o, int64_t p, int w) { from *f = o; w &= ~AVSEEK_FORCE; if (w == AVSEEK_SIZE) return f->size; int64_t t = w == SEEK_SET ? p : w == SEEK_CUR ? f->at + p : f->size + p; if (t < 0) return AVERROR(EINVAL); return f->at = t; }
 static void src_close(AVFormatContext **ic) { if (!*ic) return; AVIOContext *pb = (*ic)->pb; avformat_close_input(ic); if (pb) { av_free(pb->opaque); av_freep(&pb->buffer); avio_context_free(&pb); } }
 static int src_open(cm_src s, AVFormatContext **ic, AVDictionary **o) {
-  struct stat st; if (fstat(s.fd, &st)) return AVERROR(errno); from *f = av_mallocz(sizeof *f); f->fd = s.fd; f->size = st.st_size;
+  struct stat st; int64_t size; if (s.io.read) { if ((size = s.io.seek(s.io.ctx, 0, AVSEEK_SIZE)) < 0) return AVERROR(EIO); } else { if (fstat(s.fd, &st)) return AVERROR(errno); size = st.st_size; }
+  from *f = av_mallocz(sizeof *f); f->fd = s.fd; f->io = s.io; f->size = size;
   AVIOContext *pb = avio_alloc_context(av_malloc(1 << 18), 1 << 18, 0, f, frd, 0, fsk); *ic = avformat_alloc_context(); (*ic)->pb = pb; (*ic)->flags |= AVFMT_FLAG_CUSTOM_IO;
   int r = avformat_open_input(ic, s.name, 0, o); if (r < 0) { av_free(f); av_freep(&pb->buffer); avio_context_free(&pb); } return r;
 }

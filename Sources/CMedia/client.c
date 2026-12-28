@@ -138,8 +138,9 @@ static int ask_info(cm_src s, int op, w_args a, const cm_io *io, int nio, cm_inf
   strlcpy(a.name, s.name ? s.name : "", sizeof a.name); uint8_t *b; size_t n; int r = once(s.pool, op, a, 0, 0, s.fd, io, nio, &b, &n);
   if (r >= 0) r = take_info(b, n, i); free(b); return r;
 }
-int cm_probe(cm_src s, cm_info *i) { memset(i, 0, sizeof *i); return ask_info(s, OP_PROBE, (w_args){0}, 0, 0, i); }
-int cm_import(cm_src s, cm_io out, cm_io comp, int extra, cm_info *i) { cm_io io[] = {out, comp}; return ask_info(s, OP_IMPORT, (w_args){.i = {extra}}, io, comp.write ? 2 : 1, i); }
+/* An encrypted original is the third stream, after the two copies. */
+int cm_probe(cm_src s, cm_info *i) { memset(i, 0, sizeof *i); int e = !!s.io.read; cm_io io[] = {{0}, {0}, s.io}; return ask_info(s, OP_PROBE, (w_args){.i = {[7] = e}}, io, e ? 3 : 0, i); }
+int cm_import(cm_src s, cm_io out, cm_io comp, int extra, cm_info *i) { int e = !!s.io.read; cm_io io[] = {out, comp, s.io}; return ask_info(s, OP_IMPORT, (w_args){.i = {extra, [7] = e}}, io, e ? 3 : comp.write ? 2 : 1, i); }
 int cm_verify(cm_io in, int place, const cm_info *i) { return once(in.pool, OP_VERIFY, (w_args){.i = {place, i->container}}, i->tracks, i->ntracks * sizeof(cm_track), -1, &in, 1, 0, 0); }
 
 // MARK: Playback

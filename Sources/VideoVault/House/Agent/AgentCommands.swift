@@ -6,7 +6,7 @@ import MacClient
 enum AgentCommands {
     static let all: [AgentCommand] = [
         AgentCommand(name: "status", summary: "Show the version and whether the library is locked, an import is running, or a device is connected. Says nothing about the videos.", example: "videovault status --json", readOnly: true) { _ in
-            let m = AppModel.shared; return ["app": "VideoVault", "version": AppInfo.version, "locked": !(m.isOpen || PlayFromMac.isOpen), "playsFromAnotherMac": AppSettings.shared.playsFromMac, "importing": m.queue.isBusy, "deviceConnected": m.host.isServing]
+            let m = AppModel.shared; return ["app": "VideoVault", "version": AppInfo.version, "locked": !(m.isOpen || PlayFromMac.isOpen), "playsFromAnotherMac": AppSettings.shared.playsFromMac, "importing": m.queue.isBusy || PlayFromMac.isSending, "deviceConnected": m.host.isServing]
         },
         AgentCommand(name: "lock", summary: "Lock the library now, as Lock Now does. Only the person can unlock it again, with Touch ID or the password.", example: "videovault lock --json") { _ in
             AppModel.shared.lock(); return ["locked": !(AppModel.shared.isOpen || PlayFromMac.isOpen)]
