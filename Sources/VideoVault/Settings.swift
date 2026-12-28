@@ -21,8 +21,9 @@ final class SettingsTabs: NSTabViewController {
     }
     required init?(coder: NSCoder) { fatalError() }
     private func add(_ title: String, _ symbol: String, _ view: some View) {
-        let page = Form { view }.formStyle(.grouped).frame(minWidth: 520, minHeight: 320).environmentObject(AppModel.shared)
-            .safeAreaInset(edge: .bottom) { HStack { Spacer(); HelpLink { HelpWindow.shared.show(topic: Help.topic(forSettingsTab: title)) } }.padding(12) }
+        // The help button has a row of its own. Laid over the page, its whole strip took the clicks meant for what's under it.
+        let page = VStack(spacing: 0) { Form { view }.formStyle(.grouped); Divider(); HStack { Spacer(); HelpLink { HelpWindow.shared.show(topic: Help.topic(forSettingsTab: title)) } }.padding(.horizontal, 12).padding(.vertical, 8) }
+            .frame(minWidth: 520, minHeight: 320).environmentObject(AppModel.shared)
         let host = NSHostingController(rootView: page); host.sizingOptions = []   // the window keeps the size it's dragged to
         let i = NSTabViewItem(viewController: host); i.label = title; i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title); addTabViewItem(i)
     }

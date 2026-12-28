@@ -48,6 +48,19 @@ enum Snapshot {
         for _ in 0..<40 where !PlayFromMac.testDone { try? await Task.sleep(for: .milliseconds(500)) }
         AppModel.shared.lock(); print("CLIENT locked \(!PlayFromMac.isOpen) videos \(PlayFromMac.videoCount)"); await window(w, "33-client-locked", out); try? await Task.sleep(for: .seconds(1))
     }
+    /// Clicks Pair a Device with the window at many heights, so it comes to lie everywhere, also beside the help button.
+    static func hits() async throws {
+        let h = AppModel.shared.host; SettingsWindow.shared.show(tab: "Devices"); guard let w = SettingsWindow.shared.window else { return }
+        func click(_ x: CGFloat, _ y: CGFloat) async {
+            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { if let v = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(v, atStart: false) } }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        func size(_ n: CGFloat) async { w.setContentSize(NSSize(width: 560, height: n)); try? await Task.sleep(for: .milliseconds(400)) }
+        await size(900); var top: CGFloat = 0, seen: [CGFloat] = []
+        for d in stride(from: CGFloat(60), to: 880, by: 6) { await click(80, 900 - d); if h.code != nil { seen.append(d); h.cancelPairing(); try? await Task.sleep(for: .milliseconds(150)) } }
+        guard !seen.isEmpty else { print("HITS never"); return }; top = seen.reduce(0, +) / CGFloat(seen.count); print("HITS button \(seen)")
+        for up in stride(from: CGFloat(12), through: 90, by: 6) { await size(top + up); await click(80, up); let ok = h.code != nil; print("HITS \(Int(up)) above the bottom: \(ok)"); if ok { h.cancelPairing(); try? await Task.sleep(for: .milliseconds(150)) } }
+    }
     private static func e(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
     static func host(_ v: some View, _ name: String, _ out: URL, _ size: NSSize = NSSize(width: 640, height: 520)) async {
         let w = NSWindow(contentViewController: NSHostingController(rootView: v.environmentObject(AppModel.shared))); w.setContentSize(size); w.isReleasedWhenClosed = false; w.orderBack(nil); await shot(w, name, out); w.close()
@@ -97,6 +110,7 @@ enum Snapshot {
             m.player?.play(); try await Task.sleep(for: .seconds(1)); m.closePlayer(); print("player closed, library window \(main?.frame == before ? "back" : "NOT BACK \(main?.frame ?? .zero) was \(before)")")
             if let f = l.videos.first(where: { $0.id == v.id }), let c = f.clip, let d = await l.bytes(c, of: f) { let p = ClipPlayer(d), w = NSWindow(contentViewController: NSHostingController(rootView: LayerView(layer: p.layer))); w.setContentSize(NSSize(width: 320, height: 180)); w.isReleasedWhenClosed = false; await window(w, "19-clip", out); p.stop(); w.close() }; print("history: \(l.videos.first { $0.id == v.id }!.position ?? -1)")
         }
+        if e("VV_HITS") != nil { try await hits(); m.lock(); exit(0) }
         for t in ["General", "Security", "Storage", "Devices"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
         if TestEnv["VIDEOVAULT_TEST_PORT"] != nil { try m.host.startPairing(); try await Task.sleep(for: .milliseconds(300)); await shot(SettingsWindow.shared.window, "09-settings-pairing", out); m.host.cancelPairing() }
         // A library file on the drive that this library can't confirm: same length, another owner's numbers.
