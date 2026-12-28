@@ -2,14 +2,16 @@
 import PackageDescription
 
 let brew = "/opt/homebrew/opt"
+// FFmpeg without its GPL parts, made by Tools/build-ffmpeg.sh.
+let ffmpeg = Context.packageDirectory + "/.build/ffmpeg"
 let package = Package(
     name: "VideoVault",
     platforms: [.macOS("27.0")],
     targets: [
         // Reads any container and copies its tracks untouched, shut in a sandbox. The only place FFmpeg is linked.
         .executableTarget(name: "VideoVaultReader",
-                cSettings: [.headerSearchPath("../CMedia"), .headerSearchPath("../CMedia/include"), .unsafeFlags(["-I\(brew)/ffmpeg/include"])],
-                linkerSettings: [.unsafeFlags(["-L\(brew)/ffmpeg/lib"]),
+                cSettings: [.headerSearchPath("../CMedia"), .headerSearchPath("../CMedia/include"), .unsafeFlags(["-I\(ffmpeg)/include"])],
+                linkerSettings: [.unsafeFlags(["-L\(ffmpeg)/lib", "-Xlinker", "-rpath", "-Xlinker", "\(ffmpeg)/lib"]),
                                  .linkedLibrary("avformat"), .linkedLibrary("avcodec"), .linkedLibrary("avutil"), .linkedLibrary("avfilter"), .linkedLibrary("swscale"), .linkedLibrary("swresample"),
                                  .linkedFramework("CoreVideo"), .linkedFramework("CoreMedia"), .linkedFramework("CoreFoundation"), .linkedFramework("IOSurface"), .linkedFramework("VideoToolbox")]),
         // Asks the reader; also Argon2id from OpenSSL.

@@ -20,8 +20,8 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
 
 @MainActor private final class Rig {
     static var next: UInt16 = 18_800
-    let root = fm.temporaryDirectory.appending(path: "vvhost-\(UUID().uuidString)"), lib: Library, host: RemoteHost, keys = SoftKeys(), phone: LinkIdentity, tv: LinkIdentity
-    var phoneLink: HostLink!, tvLink: HostLink!
+    let root = fm.temporaryDirectory.appending(path: "vvhost-\(UUID().uuidString)"), keys = SoftKeys(), phone: LinkIdentity, tv: LinkIdentity
+    var phoneLink: HostLink!, tvLink: HostLink!, lib: Library, host: RemoteHost
     init() throws {
         try fm.createDirectory(at: root.appending(path: "disk"), withIntermediateDirectories: true); Self.next += 1
         lib = try Library(folder: root.appending(path: "mac")); lib.slotMemory = 65_536; lib.slotPasses = 1; host = RemoteHost(lib, port: Self.next); phone = try LinkIdentity(.init()); tv = try LinkIdentity(.init())
@@ -83,6 +83,16 @@ private func fails(_ f: () async throws -> Void) async -> Bool { do { try await 
         // Locking on the Mac ends it; then the iPhone alone opens the locked library.
         r.lib.lock(); #expect(await until(3) { r.host.sessions.isEmpty }); #expect(await fails { _ = try await r.tvLink.data("/s/\(t)/library") })
         var covered = false; r.host.willOpen = { covered = $0 }; let t2 = try #require(try await r.letIn().token); #expect(covered); #expect(r.lib.state == .open); #expect(try await !r.tvLink.data("/s/\(t2)/library").isEmpty)
+        await r.done()
+    }
+    /// After the Mac restarts, before anyone unlocks VideoVault there, a paired iPhone opens the library for itself and for a TV.
+    @Test func servesAfterARestartWithNobodyUnlockingTheMac() async throws {
+        let r = try Rig(); try await r.ready(["longindex.mp4"]); let port = r.host.port, id = r.lib.videos[0].id
+        r.host.stop(); r.lib.lock(); await r.lib.settle()
+        r.lib = try Library(folder: r.root.appending(path: "mac")); r.lib.slotMemory = 65_536; r.lib.slotPasses = 1; r.host = RemoteHost(r.lib, port: port); #expect(r.lib.state == .locked); r.host.start(); try? await Task.sleep(for: .milliseconds(500))
+        await r.phoneLink.renew(); await r.tvLink.renew()
+        let t = try #require(try await r.letIn().token), l: RemoteLibrary = try await r.tvLink.call("/s/\(t)/library"); #expect(l.videos.map(\.id) == [id])
+        let m = try await r.tvLink.data("/s/\(t)/play/\(id)/auto/master.m3u8"); #expect(!m.isEmpty)
         await r.done()
     }
     @Test func strangersAreRefused() async throws {

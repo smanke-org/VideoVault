@@ -170,6 +170,8 @@ import UniformTypeIdentifiers
             unlocking = true; defer { unlocking = false }
             guard let w = a.wrap else { throw LinkError.refused("The library on the Mac is locked.") }
             willOpen(true); do { try await library.unlock(device: d.id, wrap: w) } catch { if library.state != .open { willOpen(false) }; throw LinkError.refused("The library on the Mac couldn't be opened. Unlock it there.") }
+            // The device's first look should find the videos there. A drive that has to wake up doesn't hold it back for long.
+            var found = false; Task { await library.refreshLocations(); found = true }; let end = Date().addingTimeInterval(3); while !found, Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
         }
         // Checked again: only the list inside the open library counts.
         guard library.state == .open, let now = device(d.id), now.kind == .phone, now.approve == pk, let t = device(ask.ask.device), t.kind == .tv || t.id == d.id, asks[a.id] != nil else { throw LinkError.refused("That device isn't paired any more.") }

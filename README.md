@@ -2,7 +2,19 @@
 
 A private, encrypted video library for the Mac. Videos go in with their picture, sound, subtitles and chapters untouched, and only VideoVault can open them, after you unlock it.
 
-It is a personal app in development. The Mac library and player are done. The iPhone, iPad and Apple TV players are built. Slow connections are handled and tested in simulators. The Vision Pro app is built and tested in the simulator. See [PLAN.md](PLAN.md).
+One Mac holds the library; your other Macs, iPhone, iPad, Apple TV and Vision Pro play from it. It is a personal app in development. See [PLAN.md](PLAN.md).
+
+## Download
+
+### [⬇ Download VideoVault.dmg](https://github.com/smanke-org/VideoVault/releases/latest/download/VideoVault.dmg)
+
+Needs macOS 27 on Apple silicon.
+
+1. Open the disk image and drag VideoVault to Applications.
+2. Open VideoVault and create a library, or choose Play from Another Mac.
+3. It updates itself from this page. Choose how in Settings › General.
+
+The iPhone, iPad, Apple TV and Vision Pro apps aren't in the download. They're built from source with your own Apple developer account.
 
 ## What works now
 
@@ -24,12 +36,17 @@ It is a personal app in development. The Mac library and player are done. The iP
 - **Sound:** every video starts muted, with an Unmute button on the picture.
 - **Settings sync:** settings follow you through iCloud. Only settings: never anything about the library, where it is, or which devices are paired.
 - **Command line and MCP:** `videovault status | lock | show | sync`. Nothing in it tells about the videos, and it can't unlock.
+- **Always available:** paired devices can open the library whenever VideoVault is running on the Mac that holds it, even if nobody has unlocked it there.
 - **Updates:** checks this public page, and installs only releases signed by the same developer and notarized by Apple.
 - **Backup:** an encrypted copy on another drive that another Mac can open.
 
 ## Build
 
-Needs Xcode and `brew install ffmpeg openssl@3`.
+Needs Xcode, `brew install dav1d openssl@3`, and the [FFmpeg 8.1.1 source](https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz), which is built once without its GPL parts. The tests also need `brew install ffmpeg` to make their sample videos.
+
+```bash
+Tools/build-ffmpeg.sh ffmpeg-8.1.1.tar.xz
+```
 
 ```bash
 ./build_app.sh

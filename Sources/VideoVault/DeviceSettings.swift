@@ -16,7 +16,7 @@ struct DeviceSettings: View {
 
     var body: some View {
         let h = model.host
-        Section { Toggle("Let paired devices connect", isOn: $settings.serveDevices); Caption("Only devices you pair can connect, over an encrypted connection. Nothing leaves your network or your VPN."); Notice(text: h.problem) }
+        Section { Toggle("Let paired devices connect", isOn: $settings.serveDevices); Caption("Only devices you pair can connect, over an encrypted connection. They can open the library while it's locked on this Mac, as long as VideoVault is running. Nothing leaves your network or your VPN."); Notice(text: h.problem) }
         Section { Toggle("Convert audio when importing", isOn: $settings.convertAudio); Caption("Apple devices can't play some sound formats, such as DTS and TrueHD. VideoVault converts those while a video plays, or ahead of time if you turn this on. The original sound is always kept.") } header: { Text("Audio") }
         if !model.isOpen { Section { Caption("Unlock the library to see and add devices.") } } else {
             Section {
