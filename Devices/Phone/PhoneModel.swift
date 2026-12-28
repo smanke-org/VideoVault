@@ -45,14 +45,14 @@ import SwiftUI
             let w: Waiting = try await link.call("/waiting"); if waiting == nil || waiting?.asks != w.asks || waiting?.ephemeral != w.ephemeral { waiting = w }
             if note != nil, tv == nil, !isOpen, asked == false { note = nil }
             if let id = wanted, busy == nil, let a = others.first(where: { $0.id == id || Debug.env("VV_NUDGE") != nil }) { wanted = nil; answer(a, true); return }
-            // Opening the app is asking to see the library, unless an Apple TV is waiting for an answer.
+            // Opening the app is asking to see the library, unless an Apple TV or a Mac is waiting for an answer.
             if !isOpen, !asked, others.isEmpty, wanted == nil, busy == nil, Debug.env("VV_AUTO") == nil { open() }
         } catch { if !Task.isCancelled, !isOpen { waiting = nil; note = error.localizedDescription } }
         #if DEBUG
         if Debug.env("VV_AUTO") != nil, let a = others.first { answer(a, true) }
         #endif
     }
-    /// Apple TVs that wait for an answer.
+    /// Apple TVs and Macs that wait for an answer.
     var others: [Waiting.Ask] { waiting?.asks.filter { $0.device != me?.id } ?? [] }
 
     // MARK: Opening the library

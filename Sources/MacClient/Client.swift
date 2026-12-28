@@ -25,6 +25,9 @@ import SwiftUI
     public static func toggle() { if let p = model.playing { if p.paused { p.player.play() } else { p.player.pause() } } }
     public static func skip(_ s: Double) { model.playing?.skip(s) }
     public static var videoCount: Int { model.library?.videos.count ?? 0 }
+    /// Opens it if it was paired in an earlier run.
+    public static func testOpen() { if model.isPaired, !model.isOpen { model.open() } }
+    public static var testAsking: Bool { model.asking != nil }
     public static func testPlay() { if let v = model.library?.videos.first { model.play(v, at: 0) } }
     public static func testLine() -> String { (model.playing?.soundLine() ?? "NOT PLAYING") + String(format: " at %.1f", model.playing?.time ?? 0) }
     public static func testUnmute() { model.playing?.unmute() }
@@ -40,6 +43,10 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
     @Published var isOpen = false
     @Published var busy: String?
     @Published var check: String?
+    /// Waiting for a yes on an iPhone, or on an Apple Watch too.
+    @Published var asking: Asking?
+    enum Asking { case phone, phoneOrWatch }
+    private var stopAsking = false, renewed = false
     private var started = false
     /// Videos on their way to the library. Locking only hides them; the way in stays until they're done.
     let sender = Sender(); private var kept: String?
@@ -51,6 +58,7 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
     func start() {
         guard !started else { return }; started = true
         do { me = try Store.identity() } catch { note = error.localizedDescription; return }
+        TouchKeys.dropPasswordKeys()
         if let p = Store.paired, let me { link = p.link(me); isPaired = true }
         if let t = Debug.env("VV_TYPED"), !t.isEmpty, !isPaired { pair(t, address: Debug.env("VV_ADDRESS") ?? "") }
     }
@@ -61,11 +69,39 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
         let a = address.trimmingCharacters(in: .whitespaces), parts = a.split(separator: ":"), port = parts.count == 2 ? UInt16(parts[1]) ?? 8791 : 8791
         run("Looking for the other Mac…") { [self] in
             let h = try await PhoneLink.find(c, me: me, at: a.isEmpty ? nil : .hostPort(host: .init(parts.count == 2 ? String(parts[0]) : a), port: .init(rawValue: port)!)); busy = "Compare this number with the one on the other Mac, then click Pair there."
-            try TouchKeys.make(); let k = try TouchKeys(); check = PhoneLink.check(h, me: me, keys: k)
-            let p = try await PhoneLink.pair(h, me: me, name: "\(Host.current().localizedName ?? "Mac") (Mac)", keys: k); Store.paired = p; link = p.link(me); isPaired = true; Debug.log("PAIRED"); if Debug.env("VV_TYPED") != nil { Task { try? await Task.sleep(for: .milliseconds(300)); self.open() } }
+            let new = try TouchKeys.make(), k = try new.keys; check = PhoneLink.check(h, me: me, keys: k)
+            let p = try await PhoneLink.pair(h, me: me, name: "\(Host.current().localizedName ?? "Mac") (Mac)", keys: k); new.store(); Store.paired = p; link = p.link(me); isPaired = true; Debug.log("PAIRED"); if Debug.env("VV_TYPED") != nil { Task { try? await Task.sleep(for: .milliseconds(300)); self.open() } }
         }
     }
-    func open() { run("Opening…") { [self] in guard let link else { return }; let t = try await PhoneLink.open(link) { try await TouchKeys.confirmed() }; release(); enter(t); isOpen = true; sender.use(link, token: t) } }
+    func open() { run("Opening…") { [self] in
+        guard let link else { return }; let t: String; var dead = false, used: TouchKeys?
+        // Keys that stopped working, here or at the library, are replaced after a yes on the iPhone.
+        if TouchKeys.opens(.touch) { do { t = try await PhoneLink.open(link) { let k = try await TouchKeys.confirmed(.touch); used = k; return k } } catch is TouchKeys.Changed { dead = true; t = try await help(link) } catch LinkError.refused { dead = true; t = try await help(link) } } else { t = try await help(link) }
+        release(); enter(t); isOpen = true; sender.use(link, token: t); renew(link, t, dead: dead, used: used)
+    } }
+    /// Asks on the paired iPhones and iPads, and on an Apple Watch if one can answer. The first yes counts.
+    private func help(_ link: HostLink) async throws -> String {
+        let ticket: UnlockTicket = try await link.call("/unlock/help"), c = LAContext(), began = Date(); var keys: TouchKeys?
+        let watch = TouchKeys.opens(.watch); stopAsking = false; asking = watch ? .phoneOrWatch : .phone; Debug.log("ASKING"); defer { asking = nil; c.invalidate() }
+        if watch { Task { keys = try? await TouchKeys.confirmed(.watch, c) } }   // a no there still leaves the iPhone
+        while -began.timeIntervalSinceNow < 170 {
+            try await Task.sleep(for: .milliseconds(700)); if stopAsking { throw LAError(.userCancel) }
+            if let k = keys { keys = nil; do { return try await PhoneLink.open(link) { k } } catch is TouchKeys.Changed { throw LinkError.failed("Your Apple Watch couldn't open the library. Try again and use your iPhone.") } }
+            do {
+                let r: UnlockResult = try await link.call("/unlock/result/\(ticket.id)")
+                if r.denied { throw LinkError.failed("The request was refused on the iPhone.") }; if let t = r.token { return t }
+            } catch LinkError.unreachable { }
+        }
+        throw LinkError.failed("Nobody answered. Try again with VideoVault open on your iPhone or iPad.")
+    }
+    func cancelAsking() { stopAsking = true }
+    /// Once this Mac is let in, it gets keys for every way that works here. The library learns them before they're stored.
+    private func renew(_ link: HostLink, _ t: String, dead: Bool, used: TouchKeys?) {
+        guard dead || (!renewed && TouchKeys.isShort) else { return }; renewed = true
+        Task { do {
+            var n = try TouchKeys.make(plain: dead); if !dead, let used, !used.vouches(for: n) { n = try TouchKeys.make(plain: true); guard used.vouches(for: n) else { return } }   // never swaps working keys for ones that don't
+            let k = try n.keys; try await link.send("/s/\(t)/keys", NewKeys(approve: k.approve, unlock: k.unlock)); n.store(); Debug.log("NEW KEYS") } catch { Debug.log("KEYS \(error)") } }
+    }
     override func closed(_ why: String?) { super.closed(why); isOpen = false; PlayFromMac.onPlaying(false, .zero) }
     func unpair() { sender.forget(); if isOpen { closed(nil) }; Store.reset(); link = nil; isPaired = false; me = try? Store.identity() }
 }
@@ -115,8 +151,15 @@ private struct ClosedPage: View {
     var body: some View {
         Page(symbol: "lock.fill", title: "Library Locked") {
             Text("Your library is on another Mac.").foregroundStyle(.secondary); SendingNote(sender: model.sender)
-            Button { model.open() } label: { Label(TouchKeys.hasTouchID ? "Open with Touch ID" : "Open", systemImage: TouchKeys.hasTouchID ? "touchid" : "lock.open") }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction).disabled(model.busy != nil)
-            if model.busy != nil { ProgressView().controlSize(.small) }
+            if let a = model.asking {
+                ProgressView().controlSize(.small)
+                Text(a == .phone ? "Open VideoVault on your iPhone or iPad and approve this Mac there." : "Approve on your Apple Watch, or open VideoVault on your iPhone or iPad and approve this Mac there.").fixedSize(horizontal: false, vertical: true)
+                Button("Cancel") { model.cancelAsking() }.keyboardShortcut(.cancelAction)
+            } else {
+                let touch = TouchKeys.opens(.touch)
+                Button { model.open() } label: { Label(touch ? "Open with Touch ID" : TouchKeys.opens(.watch) ? "Open with iPhone or Apple Watch" : "Open with iPhone", systemImage: touch ? "touchid" : "iphone") }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction).disabled(model.busy != nil)
+                if model.busy != nil { ProgressView().controlSize(.small) }
+            }
             if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
             Menu("More") { Button("Unpair from the Other Mac") { model.unpair() }; Button("Keep a Library on This Mac Instead…", action: back) }.menuStyle(.borderlessButton).fixedSize()
         }

@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
 @MainActor public final class RemoteHost: ObservableObject {
     public struct Session: Identifiable { public let id = UUID(); public let device: Data, name: String; let token: String; public let since = Date(); public internal(set) var seen = Date(), used = Date(); public internal(set) var playing: Date? }
     public struct NewPhone: Identifiable { public let id = UUID(); public let name: String, check: String; let device: Device }
-    private struct Ask { var ask: Waiting.Ask; var answer: UnlockResult? }
+    /// `help` is a Mac asking for a yes on an iPhone. It lasts only while that Mac keeps looking for the answer.
+    private struct Ask { var ask: Waiting.Ask; var answer: UnlockResult?, help = false, seen = Date() }
 
     @Published public private(set) var isOn = false
     @Published public private(set) var problem: String?
@@ -104,7 +105,7 @@ import UniformTypeIdentifiers
         let now = Date(); beats += 1; if isPairing, beats % 3 == 0 { advertise(again: true) }
         if code != nil, now > codeEnds, newPhone == nil { cancelPairing() }
         if let t = tv, now > t.ends { tv = nil; refreshTrust(); advertise() }
-        asks = asks.filter { now.timeIntervalSince($0.value.ask.at) < 180 }
+        asks = asks.filter { now.timeIntervalSince($0.value.ask.at) < 180 && (!$0.value.help || now.timeIntervalSince($0.value.seen) < 12) }
         // A device that went quiet has left; it has to be let in again.
         for s in sessions where now.timeIntervalSince(s.seen) > 150 || now.timeIntervalSince(s.used) > 45 * 60 { end(s.id) }   // checking for changes doesn't count as use
         receiving.tidy()
@@ -164,7 +165,7 @@ import UniformTypeIdentifiers
     private func hello() -> Hello { Hello(state: library.state == .open ? "open" : library.state == .locked ? "locked" : "unavailable", hosts: Self.addresses(extraAddress)) }
     private func waiting(_ d: Device) -> Waiting {
         let f = library.state == .locked ? library.readDeviceFile() : nil
-        return Waiting(library: f?.library, ephemeral: f?.slots.first { $0.device == d.id }?.ephemeral, asks: asks.values.filter { a in a.answer == nil && (a.ask.device == d.id || device(a.ask.device)?.kind == .tv) }.map(\.ask).sorted { $0.at < $1.at })
+        return Waiting(library: f?.library, ephemeral: f?.slots.first { $0.device == d.id }?.ephemeral, asks: asks.values.filter { a in a.answer == nil && (a.ask.device == d.id || a.help || device(a.ask.device)?.kind == .tv) }.map(\.ask).sorted { $0.at < $1.at })
     }
     private func approve(_ d: Device, _ a: Approval) async throws {
         guard let me, let ask = asks[a.id], ask.answer == nil else { throw LinkError.refused("That request has ended. Ask again.") }
@@ -179,7 +180,7 @@ import UniformTypeIdentifiers
             var found = false; Task { await library.refreshLocations(); found = true }; let end = Date().addingTimeInterval(3); while !found, Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
         }
         // Checked again: only the list inside the open library counts.
-        guard library.state == .open, let now = device(d.id), now.kind == .phone, now.approve == pk, let t = device(ask.ask.device), t.kind == .tv || t.id == d.id, asks[a.id] != nil else { throw LinkError.refused("That device isn't paired any more.") }
+        guard library.state == .open, let now = device(d.id), now.kind == .phone, now.approve == pk, let t = device(ask.ask.device), t.kind == .tv || t.id == d.id || ask.help, asks[a.id] != nil else { throw LinkError.refused("That device isn't paired any more.") }
         if t.kind == .tv { try? library.countPIN(t.id, 0) }; let token = open(t); asks[a.id]?.answer = UnlockResult(token: token)
     }
     private func open(_ d: Device) -> String { let t = randomBytes(32).map { String(format: "%02x", $0) }.joined(); sessions.removeAll { $0.device == d.id }; sessions.append(Session(device: d.id, name: d.name, token: t)); tidy(); return t }
@@ -237,12 +238,17 @@ import UniformTypeIdentifiers
         // An iPhone asks for itself the same way, and only its own signature lets it in.
         case (.tv, "unlock"), (.phone, "unlock"):
             if tv?.code.id == id { tv = nil; refreshTrust(); advertise() }
+            if p.last == "help", d.kind == .phone {
+                let all = library.state == .open ? library.devices : library.readDeviceFile()?.devices ?? []
+                guard all.contains(where: { $0.kind == .phone && $0.id != id && !$0.name.hasSuffix("(Mac)") }) else { throw LinkError.refused("No iPhone or iPad is paired with the library. On the Mac that holds it, choose Settings › Devices, then Pair a Device.") }
+                asks = asks.filter { $0.value.ask.device != id }; let a = Waiting.Ask(id: UUID(), name: d.name, device: id, at: Date(), mac: true); asks[a.id] = Ask(ask: a, help: true); return try json(UnlockTicket(id: a.id))
+            }
             if p.last == "ask" {
                 asks = asks.filter { $0.value.ask.device != id }; let a = Waiting.Ask(id: UUID(), name: d.name, device: id, at: Date()); asks[a.id] = Ask(ask: a); return try json(UnlockTicket(id: a.id, pin: d.kind == .tv && library.state == .open && pinAllowed() && library.pin != nil && d.wrongPINs < 5))
             }
             if p.last == "pin", d.kind == .tv { let e: PINEntry = try body(r); return try json(pin(d, e.pin)) }
             guard p.count == 3, p[1] == "result", let i = UUID(uuidString: p[2]), let a = asks[i], a.ask.device == id else { throw LinkError.refused("That request has ended.") }
-            if a.answer != nil { asks[i] = nil }; return try json(a.answer ?? UnlockResult())
+            if a.answer != nil { asks[i] = nil } else { asks[i]?.seen = Date() }; return try json(a.answer ?? UnlockResult())
         case (_, "s"):
             guard p.count >= 3, library.state == .open, let i = sessions.firstIndex(where: { LinkProof.matches(Data($0.token.utf8), Data(p[1].utf8)) && $0.device == id }) else { throw LinkError.locked }
             sessions[i].seen = Date(); if p[2] != "library", p[2] != "ping" { sessions[i].used = Date() }; return try await session(i, d, Array(p.dropFirst(2)), r)
@@ -255,6 +261,10 @@ import UniformTypeIdentifiers
         switch p[0] {
         case "ping": return ok
         case "lock": end(sessions[i].id); return ok
+        case "keys":   // a Mac whose old keys are gone makes new ones once it has been let in
+            let k: NewKeys = try body(r)
+            guard d.kind == .phone, k.approve.count == 65, k.unlock.count == 65, (try? P256.Signing.PublicKey(x963Representation: k.approve)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: k.unlock)) != nil else { throw LinkError.refused("Those keys can't be used.") }
+            try library.setKeys(d.id, approve: k.approve, unlock: k.unlock); return ok
         case "library":
             let tag = "\(boot)-\(version)-\(playClips)"; if p.count > 1, p[1] == tag { return ("application/json", Data()) }
             if cached?.0 != version { cached = (version, try JSONEncoder().encode(snapshot(tag))) }; return ("application/json", cached!.1)

@@ -69,6 +69,8 @@ extension Library {
         return try LinkIdentity(P256.Signing.PrivateKey(rawRepresentation: k))
     }
     func addDevice(_ d: Device) throws { try change { c in c.devices.removeAll { $0.id == d.id }; c.devices.append(d) }; writeDeviceFile() }
+    /// The old keys stop working with this: the list and its copies of the library key are written again.
+    func setKeys(_ id: Data, approve: Data, unlock: Data) throws { try change { c in if let i = c.devices.firstIndex(where: { $0.id == id && $0.kind == .phone }) { c.devices[i].approve = approve; c.devices[i].unlock = unlock } }; writeDeviceFile() }
     func countPIN(_ id: Data, _ n: Int) throws { guard devices.first(where: { $0.id == id })?.wrongPINs != n else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].wrongPINs = n } } }
     public func renameDevice(_ id: Data, to n: String) throws { let t = n.trimmingCharacters(in: .whitespacesAndNewlines); guard !t.isEmpty else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].name = t } }; writeDeviceFile() }
     /// An iPhone could open its own copy of the key, so the key changes with it. An Apple TV never had one.

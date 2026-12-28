@@ -35,12 +35,15 @@ public struct TVClaim: Codable { public var proof: Data, port: UInt16, hosts: [S
 public struct UnlockTicket: Codable, Sendable { public var id: UUID, pin: Bool?; public init(id: UUID, pin: Bool? = nil) { self.id = id; self.pin = pin } }
 public struct UnlockResult: Codable, Sendable { public var token: String?, denied = false; public init(token: String? = nil, denied: Bool = false) { self.token = token; self.denied = denied } }
 public struct Waiting: Codable, Sendable {
-    public struct Ask: Codable, Identifiable, Hashable, Sendable { public var id: UUID, name: String, device: Data, at: Date; public init(id: UUID, name: String, device: Data, at: Date) { self.id = id; self.name = name; self.device = device; self.at = at } }
+    /// `mac` is set when another Mac asks, and nil from an older VideoVault.
+    public struct Ask: Codable, Identifiable, Hashable, Sendable { public var id: UUID, name: String, device: Data, at: Date, mac: Bool?; public init(id: UUID, name: String, device: Data, at: Date, mac: Bool? = nil) { self.id = id; self.name = name; self.device = device; self.at = at; self.mac = mac } }
     /// Set while the library on the Mac is locked: what this iPhone needs to open its copy of the key.
     public var library: UUID?, ephemeral: Data?, asks: [Ask]
     public init(library: UUID?, ephemeral: Data?, asks: [Ask]) { self.library = library; self.ephemeral = ephemeral; self.asks = asks }
 }
 public struct Approval: Codable { public var id: UUID, allow: Bool, signature: Data, wrap: Data?; public init(id: UUID, allow: Bool, signature: Data, wrap: Data?) { self.id = id; self.allow = allow; self.signature = signature; self.wrap = wrap } }
+/// New protected keys for a device that is already let in, sent within its session.
+public struct NewKeys: Codable { public var approve: Data, unlock: Data; public init(approve: Data, unlock: Data) { self.approve = approve; self.unlock = unlock } }
 public struct PINEntry: Codable { public var pin: String; public init(pin: String) { self.pin = pin } }
 
 public enum LinkProof {

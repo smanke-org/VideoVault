@@ -21,7 +21,7 @@ struct Requests: View {
     var body: some View {
         VStack(spacing: 10) { ForEach(model.others) { a in
             VStack(alignment: .leading, spacing: 12) {
-                Label(a.name, systemImage: "appletv.fill").font(.headline); Text(model.waiting?.library == nil ? "wants to open your library." : "wants to open your library, which is locked on the Mac.").foregroundStyle(.secondary)
+                Label(a.name, systemImage: a.mac == true ? "desktopcomputer" : "appletv.fill").font(.headline); Text(model.waiting?.library == nil ? "wants to open your library." : "wants to open your library, which is locked on the Mac.").foregroundStyle(.secondary)
                 HStack { Button { model.answer(a, false) } label: { Text("Refuse").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.answer(a, true) } label: { Label("Unlock", systemImage: Biometry.symbol).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
             }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
         } }.padding(.horizontal, 16).padding(.top, model.others.isEmpty ? 0 : 8)

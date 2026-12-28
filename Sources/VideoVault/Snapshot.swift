@@ -34,8 +34,9 @@ enum Snapshot {
     static func client(_ out: URL) async {
         setvbuf(stdout, nil, _IONBF, 0); let w = MainWindow.shared.window
         if e("VV_TYPED") == nil { await window(w, "30-client-pair", out); return }
+        if e("VV_NOTOUCH") != nil || e("VV_AGAIN") != nil { PlayFromMac.testOpen(); for _ in 0..<50 where !PlayFromMac.testAsking && !PlayFromMac.isOpen { try? await Task.sleep(for: .milliseconds(100)) }; print("CLIENT asking \(PlayFromMac.testAsking)"); await shot(w, "37-client-asking", out) }
         for _ in 0..<150 { if PlayFromMac.videoCount > 0 { break }; try? await Task.sleep(for: .milliseconds(200)) }
-        print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount) serving \(AppModel.shared.host.isServing)"); await window(w, "31-client-library", out)
+        print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount) serving \(AppModel.shared.host.isServing)"); await window(w, "31-client-library", out); if e("VV_AGAIN") != nil { return }
         if let f = e("VV_SEND") {   // videos go the other way first
             let at = Date(); PlayFromMac.send(f.split(separator: ",").map { URL(fileURLWithPath: String($0)) }); try? await Task.sleep(for: .seconds(1)); await window(w, "34-client-sending", out)
             if e("VV_SEND_LOCKED") != nil { AppModel.shared.lock(); await window(w, "35-client-locked-sending", out) }
@@ -73,6 +74,8 @@ enum Snapshot {
         try m.host.startPairing(); print("SERVE CODE \(LinkCode.text(m.host.code!, "host"))"); print("SERVE TYPED \(m.host.typedCode)"); var was = "", locked = false
         while true {
             if m.host.newPhone != nil { m.host.answerPhone(true); print("SERVE paired iPhone") }
+            // A second code for a Mac that an iPhone lets in.
+            if ProcessInfo.processInfo.environment["VV_TWO"] != nil, l.state == .open, l.devices.count == 1, m.host.code == nil, m.host.newPhone == nil { try m.host.startPairing(); print("SERVE SECOND \(m.host.typedCode)") }
             let now = "\(l.state) covered \(!m.isOpen) devices \(l.devices.count) sessions \(m.host.sessions.count) played \(l.videos.map { $0.plays.map { Int($0.seconds) } })"; if now != was { print("SERVE \(now)"); was = now }
             // Locks once everything is paired, so the iPhone has to open the library.
             if !locked, l.devices.count == 2, m.host.sessions.isEmpty, ProcessInfo.processInfo.environment["VV_LOCK"] != nil { locked = true; m.lock(); print("SERVE locked") }

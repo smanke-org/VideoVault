@@ -129,6 +129,31 @@ func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); ret
         #expect(await fails { try await PhoneLink.answer(.init(id: k.id, name: "", device: r.phone.id, at: Date()), allow: true, w, second, keys: keys) }); let none: UnlockResult = try await r.phoneLink.call("/unlock/result/\(k.id)"); #expect(none.token == nil)
         r.lib.lock(); await r.lib.settle(); #expect(r.lib.state == .locked); let t2 = try await PhoneLink.open(r.phoneLink) { r.keys }; #expect(r.lib.state == .open); #expect(!(await fails { _ = try await r.phoneLink.data("/s/\(t2)/library") })); await r.done()
     }
+    /// A Mac without Touch ID is let in from an iPhone, also while the library is locked, and then gets new keys.
+    @Test func iPhonesLetMacsIn() async throws {
+        let r = try HostRig(); try await r.ready(["movtext.mp4"]); let old = SoftKeys(), new = SoftKeys(), me = try LinkIdentity(.init())
+        try r.host.startPairing(); var c = try #require(r.host.code); c.hosts = ["127.0.0.1"]; let code = c
+        async let p = PhoneLink.pair(code, me: me, name: "Den (Mac)", keys: old); #expect(await until(5) { r.host.newPhone != nil }); r.host.answerPhone(true); let mac = r.local(try await p).link(me)
+        func ask(_ allow: Bool = true) async throws -> UnlockResult {
+            let t: UnlockTicket = try await mac.call("/unlock/help"), none: UnlockResult = try await mac.call("/unlock/result/\(t.id)"); #expect(none.token == nil && !none.denied)
+            let w: Waiting = try await r.phoneLink.call("/waiting"), a = try #require(w.asks.first { $0.id == t.id }); #expect(a.mac == true && a.name == "Den (Mac)")
+            // Only a paired iPhone's own signature counts, not a stranger's and not one for another request.
+            #expect(await fails { try await PhoneLink.answer(a, allow: true, w, r.phoneLink, keys: SoftKeys()) }); #expect(await fails { try await PhoneLink.answer(a, allow: true, w, r.tvLink, keys: r.keys) })
+            #expect(await fails { let _: UnlockResult = try await r.phoneLink.call("/unlock/result/\(t.id)") })
+            try await PhoneLink.answer(a, allow: allow, w, r.phoneLink, keys: r.keys); return try await mac.call("/unlock/result/\(t.id)")
+        }
+        let no = try await ask(false); #expect(no.denied && no.token == nil)
+        let t = try #require(try await ask().token), l: RemoteLibrary = try await mac.call("/s/\(t)/library"); #expect(l.videos.count == 1)
+        r.lib.lock(); await r.lib.settle(); #expect(r.lib.state == .locked); let t2 = try #require(try await ask().token); #expect(r.lib.state == .open)
+        // New keys, only within its own session. The old ones open nothing after that, locked or not.
+        #expect(await fails { try await r.phoneLink.send("/s/\(t2)/keys", NewKeys(approve: new.approve, unlock: new.unlock)) }); #expect(await fails { try await mac.send("/s/\(t2)/keys", NewKeys(approve: Data(count: 65), unlock: new.unlock)) })
+        try await mac.send("/s/\(t2)/keys", NewKeys(approve: new.approve, unlock: new.unlock))
+        #expect(await fails { _ = try await PhoneLink.open(mac) { old } }); #expect(!(await fails { _ = try await PhoneLink.open(mac) { new } }))
+        r.lib.lock(); await r.lib.settle(); #expect(await fails { _ = try await PhoneLink.open(mac) { old } }); #expect(r.lib.state == .locked); #expect(!(await fails { _ = try await PhoneLink.open(mac) { new } }))
+        // A request nobody looks after goes away. Without an iPhone there is nobody to ask.
+        let _: UnlockTicket = try await mac.call("/unlock/help"); try? await Task.sleep(for: .seconds(18)); let w: Waiting = try await r.phoneLink.call("/waiting"); #expect(w.asks.isEmpty)
+        try r.lib.removeDevice(r.phone.id); #expect(await fails { let _: UnlockTicket = try await mac.call("/unlock/help") }); await r.done()
+    }
     /// A device without a camera types the code. It finds the Mac by it, and nothing answers a wrong or old one.
     @Test func typedCodesPair() async throws {
         #expect(TypedCode.read("abcd-efgh jkmn") == "ABCDEFGHJKMN"); #expect(TypedCode.read("ABCD") == nil); #expect(TypedCode.read("ABCDEFGHJKM0") == nil); #expect(TypedCode.shown("ABCDEFGHJKMN") == "ABCD-EFGH-JKMN")
