@@ -1,3 +1,4 @@
+import MacClient
 import SwiftUI
 import VaultCore
 
@@ -10,7 +11,7 @@ final class MainWindow {
     func setPlaying(_ on: Bool, pixels: CGSize = .zero) {
         guard let w = window else { return }; let f = w.frame, full = w.styleMask.contains(.fullScreen)
         w.toolbar?.isVisible = !on; w.titlebarAppearsTransparent = on; w.titleVisibility = on ? .hidden : .visible; w.titlebarSeparatorStyle = on ? .none : .automatic
-        if full { if !on, library != nil, exit == nil { exit = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if AppModel.shared.player == nil { self?.restore() } } } }; return }
+        if full { if !on, library != nil, exit == nil { exit = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if AppModel.shared.player == nil, !PlayFromMac.isPlaying { self?.restore() } } } }; return }
         guard on else { if library == nil { if w.frame != f { w.setFrame(f, display: true) } } else { restore() }; return }
         if library == nil { library = f }; w.setFrameAutosaveName(""); w.contentMinSize = Self.leastPlaying
         w.setFrame(Self.actualSize(pixels, around: f, scale: w.backingScaleFactor, screen: (w.screen ?? NSScreen.main)?.visibleFrame ?? f), display: true)
@@ -29,7 +30,7 @@ final class MainWindow {
     func show() {
         if window == nil {
             let h = NSHostingController(rootView: RootView().environmentObject(AppModel.shared)); h.sizingOptions = []
-            let w = NSWindow(contentViewController: h); w.title = "VideoVault"; w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            let w = NSWindow(contentViewController: h); w.title = "VideoVault \(AppInfo.version)"; w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.isRestorable = false; w.isReleasedWhenClosed = false; w.contentMinSize = Self.least
             let s = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 800); w.setContentSize(NSSize(width: min(1000, s.width - 80), height: min(640, s.height - 80))); w.center(); w.setFrameAutosaveName(Self.name); window = w
         }
@@ -40,7 +41,7 @@ final class MainWindow {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var status: NSStatusItem?
     func applicationDidFinishLaunching(_ n: Notification) {
-        AppPresence.followWindows(); AppAppearance.start(); NSApp.mainMenu = mainMenu(); AppPresence.applyDock(); AppModel.shared.start()
+        AppPresence.followWindows(); AppAppearance.start(); PlayFromMac.onPlaying = { MainWindow.shared.setPlaying($0, pixels: $1) }; NSApp.mainMenu = mainMenu(); AppPresence.applyDock(); AppModel.shared.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); item.button?.image = Self.icon; let m = NSMenu(); m.delegate = self; item.menu = m; status = item
         NotificationCenter.default.addObserver(forName: AppPresence.menuBarDidChange, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.status?.isVisible = MenuHub.shared.showsOwnIcon } }
         item.isVisible = MenuHub.shared.showsOwnIcon
@@ -49,9 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         #if DEBUG
         Snapshot.runIfRequested()
         #endif
+        SettingsSync.shared.onApply = { AppSettings.shared.reload(); MenuHub.shared.reload(); AppAppearance.start() }
+        if !AppModel.isTest || !(TestEnv["VIDEOVAULT_SYNC_DIR"] ?? "").isEmpty { SettingsSync.shared.start() }
+        if !AppModel.isTest || !(TestEnv["APP_AGENT_SOCKET"] ?? "").isEmpty { AgentSocket.listen { AgentRouter.handle($0) } }
         guard !AppModel.isTest else { return }
         MenuHub.shared.start(menu: { [weak self] in let m = NSMenu(); self?.menuNeedsUpdate(m); return m }, icon: { Self.icon })
-        AutoUpdater.shared.appBusyReason = { AppModel.shared.queue.isBusy ? "an import is running" : AppModel.shared.host.isServing ? "a device is connected" : AppModel.shared.isOpen ? "the library is unlocked" : nil }
+        AutoUpdater.shared.appBusyReason = { AppModel.shared.queue.isBusy ? "an import is running" : AppModel.shared.host.isServing ? "a device is connected" : AppModel.shared.isOpen || PlayFromMac.isOpen ? "the library is unlocked" : nil }
         AutoUpdater.shared.start(newInstall: AppModel.shared.library.state == .none)
     }
     private static var icon: NSImage? { let i = NSImage(systemSymbolName: "lock.rectangle.stack", accessibilityDescription: "VideoVault"); i?.isTemplate = true; return i }
@@ -62,8 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         m.removeAllItems(); m.autoenablesItems = false
         let q = AppModel.shared.queue, open = AppModel.shared.isOpen
         func add(_ t: String, _ s: Selector?, on: Bool = true) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; i.isEnabled = on && s != nil; m.addItem(i) }
-        add(q.isBusy ? (q.isPaused ? "Import paused" : "Importing \(q.items.count { !$0.isFinished }) videos") : open ? "Unlocked" : "Locked", nil); m.addItem(.separator())
-        add("Open VideoVault", #selector(showMain)); add("Import…", #selector(importFiles), on: open); add("Lock Now", #selector(lockNow), on: open); m.addItem(.separator())
+        add(q.isBusy ? (q.isPaused ? "Import paused" : "Importing \(q.items.count { !$0.isFinished }) videos") : open || PlayFromMac.isOpen ? "Unlocked" : "Locked", nil); m.addItem(.separator())
+        add("Open VideoVault", #selector(showMain)); add("Import…", #selector(importFiles), on: open); add("Lock Now", #selector(lockNow), on: open || PlayFromMac.isOpen); m.addItem(.separator())
         add(UpdateAvailability.shared.pending.map { "Update to \($0)…" } ?? "Check for Updates…", #selector(checkForUpdates)); add("VideoVault Help", #selector(showHelp)); add("Settings…", #selector(showSettings)); add("About VideoVault", #selector(showAbout)); add("Our other apps…", #selector(otherApps)); m.addItem(.separator())
         add("Quit VideoVault", #selector(quit)); m.addItem(.separator()); add("VideoVault \(AppInfo.displayVersion)", nil)
     }
@@ -89,9 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         let m = AppModel.shared
         return switch i.action {
-        case #selector(lockNow), #selector(importFiles): m.isOpen
+        case #selector(lockNow): m.isOpen || PlayFromMac.isOpen
+        case #selector(importFiles): m.isOpen
         case #selector(playVideo): m.isOpen && m.player == nil && m.selection.count == 1
-        case #selector(playPause), #selector(skipBack), #selector(skipForward): m.player != nil
+        case #selector(playPause), #selector(skipBack), #selector(skipForward): m.player != nil || PlayFromMac.isPlaying
         case #selector(showInfo): m.isOpen && m.player == nil
         case #selector(addTag): m.isOpen && m.player == nil && !m.selection.isEmpty
         case #selector(rate(_:)): m.isOpen && (m.player != nil || !m.selection.isEmpty)
@@ -99,9 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
     @objc func playVideo() { AppModel.shared.playSelection() }
-    @objc func playPause() { AppModel.shared.player?.toggle() }
-    @objc func skipBack() { AppModel.shared.player?.skip(-10) }
-    @objc func skipForward() { AppModel.shared.player?.skip(10) }
+    @objc func playPause() { AppModel.shared.player?.toggle(); PlayFromMac.toggle() }
+    @objc func skipBack() { AppModel.shared.player?.skip(-10); PlayFromMac.skip(-10) }
+    @objc func skipForward() { AppModel.shared.player?.skip(10); PlayFromMac.skip(10) }
     @objc func showInfo() { AppModel.shared.showInfo.toggle() }
     @objc func addTag() { AppModel.shared.editingTags = true }
     @objc func rate(_ i: NSMenuItem) { let m = AppModel.shared, ids = m.player.map { [$0.video.id] } ?? m.selection; m.attempt { try m.library.rate(ids, i.tag) } }

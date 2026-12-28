@@ -13,7 +13,7 @@ struct PlayerView: View {
 private struct OverPicture: View {
     @ObservedObject var playing: Playing
     var body: some View {
-        CaptionLayer(playing: playing)
+        ZStack { CaptionLayer(playing: playing); MutedSign(playing: playing) }
             .overlay(alignment: .top) { if playing.problem == nil, let s = playing.reconnecting ? "Reconnecting to your Mac…" : playing.said { Text(s).padding(.horizontal, 28).padding(.vertical, 14).glassBackgroundEffect(in: .capsule).padding(.top, 110) } }
             .overlay { if let p = playing.problem { Text(p).multilineTextAlignment(.center).padding(36).glassBackgroundEffect().frame(maxWidth: 560) } }
     }
@@ -29,9 +29,9 @@ struct VisionPlayer: UIViewControllerRepresentable {
         let o = UIHostingController(rootView: PlayerOptions(playing: playing)); o.title = "Options"; o.preferredContentSize = CGSize(width: 860, height: 230); c.customInfoViewControllers = [o]; return c
     }
     func updateUIViewController(_ c: AVPlayerViewController, context: Context) {
-        let now = [problem ?? ""] + asks.map(\.id.uuidString); guard context.coordinator.shown != now else { return }; context.coordinator.shown = now; let p = playing, m = model
+        let now = [problem ?? "", playing.muted ? "muted" : ""] + asks.map(\.id.uuidString); guard context.coordinator.shown != now else { return }; context.coordinator.shown = now; let p = playing, m = model
         if problem != nil { c.contextualActions = [UIAction(title: "Try Again", image: UIImage(systemName: "arrow.clockwise")) { _ in p.load(at: p.time) }, UIAction(title: "Close", image: UIImage(systemName: "xmark")) { _ in m.closePlayer() }] }
-        else { c.contextualActions = asks.prefix(1).flatMap { a in [UIAction(title: "Unlock \(a.name)", image: UIImage(systemName: Biometry.symbol)) { _ in m.answer(a, true) }, UIAction(title: "Refuse", image: UIImage(systemName: "xmark")) { _ in m.answer(a, false) }] } }
+        else { c.contextualActions = asks.prefix(1).flatMap { a in [UIAction(title: "Unlock \(a.name)", image: UIImage(systemName: Biometry.symbol)) { _ in m.answer(a, true) }, UIAction(title: "Refuse", image: UIImage(systemName: "xmark")) { _ in m.answer(a, false) }] } + (p.muted ? [UIAction(title: "Unmute", image: UIImage(systemName: "speaker.wave.2.fill")) { _ in p.unmute() }] : []) }
     }
     static func dismantleUIViewController(_ c: AVPlayerViewController, coordinator: Keeper) { c.player = nil }
 }
@@ -50,6 +50,8 @@ struct PlayerOptions: View {
                 if !playing.video.subtitles.isEmpty {
                     Menu { choice("Off", playing.subtitle == nil) { playing.choose(subtitle: nil) }; ForEach(Array(playing.video.subtitles.enumerated()), id: \.offset) { i, s in choice(s.name + (s.forced ? " (forced)" : ""), playing.subtitle == i) { playing.choose(subtitle: i) } } } label: { Label("Subtitles", systemImage: "captions.bubble") }
                 }
+                Button { if playing.muted { playing.unmute() } else { playing.muted = true } } label: { Image(systemName: playing.muted ? "speaker.slash.fill" : "speaker.wave.2.fill") }.accessibilityLabel(playing.muted ? "Unmute" : "Mute")
+                Slider(value: Binding(get: { playing.muted ? 0 : playing.volume }, set: { playing.loud($0) }), in: 0...1).frame(width: 130).accessibilityLabel("Volume")
                 if playing.sounds.count > 1 { Menu { ForEach(Array(playing.sounds.enumerated()), id: \.offset) { i, s in choice(s, playing.sound == i) { playing.choose(sound: i) } } } label: { Label("Sound", systemImage: "waveform") } }
                 Spacer()
                 HStack(spacing: 2) { ForEach(1...5, id: \.self) { n in Button { playing.rate(n == playing.rating ? 0 : n) } label: { Image(systemName: n <= playing.rating ? "star.fill" : "star").foregroundStyle(n <= playing.rating ? .yellow : .secondary) }.buttonStyle(.borderless).buttonBorderShape(.circle).accessibilityLabel("\(n) \(n == 1 ? "star" : "stars")") } }

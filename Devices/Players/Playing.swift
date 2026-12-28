@@ -1,6 +1,9 @@
 import AVKit
 import CoreMedia
 import SwiftUI
+#if os(macOS)
+import Link
+#endif
 
 /// One sitting with a video on this device.
 @MainActor final class Playing: ObservableObject, Identifiable {
@@ -13,6 +16,15 @@ import SwiftUI
     @Published var problem: String?
     @Published var rating: Int
     @Published var paused = false
+    /// Every video starts muted, until someone asks for the sound.
+    @Published var muted = true { didSet { player.isMuted = muted } }
+    @Published var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 1 { didSet { player.volume = Float(volume); UserDefaults.standard.set(volume, forKey: "volume") } }
+    /// Choosing a volume also turns the sound on.
+    func loud(_ v: Double) { volume = v; if v > 0 { muted = false } }
+    func unmute() { if volume < 0.05 { volume = 0.5 }; muted = false }
+    /// On an Apple TV the button is only up for the first moments, because it takes the remote's center button.
+    func soundLine() -> String { "SOUND muted \(player.isMuted) volume \(player.volume)" }
+    var offersSound: Bool { muted && -began.timeIntervalSinceNow < 20 }
     @Published var waiting = true
     @Published var reconnecting = false
     /// How tall the picture is now, for the Quality menu.
@@ -24,7 +36,11 @@ import SwiftUI
         #if !os(visionOS)
         player.allowsExternalPlayback = false
         #endif
-        video = v; self.model = model; start = at; rating = v.rating
+        video = v; self.model = model; start = at; rating = v.rating; player.isMuted = true; player.volume = Float(volume)
+        #if os(iOS)
+        // The volume buttons turn the sound on too. Headphones coming or going also change the volume, but nobody asked for sound then.
+        let a = AVAudioSession.sharedInstance(), out = a.currentRoute.outputs.map(\.uid); watches.append(a.observe(\.outputVolume, options: [.old, .new]) { [weak self] a, c in let same = a.currentRoute.outputs.map(\.uid) == out, up = (c.newValue ?? 0) > (c.oldValue ?? 0); Task { @MainActor in if same, up, self?.muted == true { self?.unmute() } } })
+        #endif
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
         watches.append(player.observe(\.timeControlStatus) { [weak self] p, _ in let s = p.timeControlStatus; Task { @MainActor in self?.paused = s == .paused; self?.waiting = s == .waitingToPlayAtSpecifiedRate; if s == .paused { self?.report() } } })
         beat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
@@ -136,6 +152,13 @@ import SwiftUI
     }
 }
 
+/// Says that the sound is off, for players whose own controls can't.
+struct MutedSign: View {
+    @ObservedObject var playing: Playing
+    var body: some View {
+        if playing.muted, playing.problem == nil { Image(systemName: "speaker.slash.fill").font(.title3).foregroundStyle(.white).padding(16).background(.black.opacity(0.45), in: .circle).padding(48).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).accessibilityLabel("Muted") }
+    }
+}
 struct CaptionLayer: View {
     @ObservedObject var playing: Playing
     var body: some View {

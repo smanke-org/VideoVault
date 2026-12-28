@@ -18,9 +18,17 @@ import SwiftUI
         r.finishLoading(); return true
     }
 }
+#if os(macOS)
+struct ClipView: NSViewRepresentable {
+    let clip: Clip
+    func makeNSView(context: Context) -> ClientLayer.V { let v = ClientLayer.V(); v.l.videoGravity = .resizeAspectFill; v.l.player = clip.player; return v }
+    func updateNSView(_ v: ClientLayer.V, context: Context) { v.l.player = clip.player }
+}
+#else
 struct ClipView: UIViewRepresentable {
     let clip: Clip
     final class V: UIView { override class var layerClass: AnyClass { AVPlayerLayer.self } }
     func makeUIView(context: Context) -> V { let v = V(), l = v.layer as! AVPlayerLayer; l.videoGravity = .resizeAspectFill; l.player = clip.player; return v }
     func updateUIView(_ v: V, context: Context) { (v.layer as! AVPlayerLayer).player = clip.player }
 }
+#endif

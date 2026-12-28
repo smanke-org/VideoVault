@@ -14,6 +14,20 @@ import AppKit
 
 let textColor = NSColor.white
 
+/// A video player, ghosted behind the letters: a screen, a play triangle and a progress bar.
+func drawPlayer(in r: CGRect, ctx: CGContext) {
+    let s = r.width; ctx.saveGState(); defer { ctx.restoreGState() }
+    ctx.setFillColor(NSColor.white.withAlphaComponent(0.15).cgColor); ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.15).cgColor)
+    let line = s * 0.034, screen = CGRect(x: r.minX + s * 0.11, y: r.midY - s * 0.285, width: s * 0.78, height: s * 0.515)
+    ctx.setLineWidth(line); ctx.addPath(CGPath(roundedRect: screen, cornerWidth: s * 0.075, cornerHeight: s * 0.075, transform: nil)); ctx.strokePath()
+    let c = CGPoint(x: r.midX + s * 0.02, y: r.midY + s * 0.0), k = s * 0.205
+    let a = CGPoint(x: c.x - k * 0.8, y: c.y + k), b = CGPoint(x: c.x + k, y: c.y), d = CGPoint(x: c.x - k * 0.8, y: c.y - k), t = CGMutablePath()
+    t.move(to: CGPoint(x: a.x, y: c.y)); for (x, y) in [(a, b), (b, d), (d, a)] { t.addArc(tangent1End: x, tangent2End: y, radius: s * 0.022) }; t.closeSubpath(); ctx.addPath(t); ctx.fillPath()
+    let bar = CGRect(x: screen.minX + s * 0.07, y: screen.minY + s * 0.042, width: screen.width - s * 0.14, height: s * 0.026), knob = s * 0.034
+    let track = CGMutablePath(); track.addRoundedRect(in: bar, cornerWidth: bar.height / 2, cornerHeight: bar.height / 2); track.addEllipse(in: CGRect(x: bar.minX + bar.width * 0.38 - knob, y: bar.midY - knob, width: knob * 2, height: knob * 2))
+    ctx.addPath(track); ctx.fillPath()
+}
+
 func renderIcon(includeName: Bool) -> NSImage {
 let canvas: CGFloat = 1024
 let image = NSImage(size: NSSize(width: canvas, height: canvas))
@@ -65,6 +79,7 @@ ctx.setFillColor(NSColor.white.withAlphaComponent(0.10).cgColor)
 ctx.fillPath()
 
 ctx.restoreGState()
+drawPlayer(in: tile, ctx: ctx)
 
 // MARK: - Text
 

@@ -2,9 +2,23 @@
 // Makes the iPhone, Apple TV and Vision Pro icons in the Mac icon's colors: swift Tools/device_icons.swift
 import AppKit
 let root = "Devices", colors = [NSColor(srgbRed: 0.46, green: 0.42, blue: 0.86, alpha: 1).cgColor, NSColor(srgbRed: 0.13, green: 0.10, blue: 0.38, alpha: 1).cgColor] as CFArray
+/// A video player, ghosted behind the letters: a screen, a play triangle and a progress bar.
+func drawPlayer(in r: CGRect, ctx: CGContext) {
+    let s = r.width; ctx.saveGState(); defer { ctx.restoreGState() }
+    ctx.setFillColor(NSColor.white.withAlphaComponent(0.15).cgColor); ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.15).cgColor)
+    let line = s * 0.034, screen = CGRect(x: r.minX + s * 0.11, y: r.midY - s * 0.285, width: s * 0.78, height: s * 0.515)
+    ctx.setLineWidth(line); ctx.addPath(CGPath(roundedRect: screen, cornerWidth: s * 0.075, cornerHeight: s * 0.075, transform: nil)); ctx.strokePath()
+    let c = CGPoint(x: r.midX + s * 0.02, y: r.midY + s * 0.0), k = s * 0.205
+    let a = CGPoint(x: c.x - k * 0.8, y: c.y + k), b = CGPoint(x: c.x + k, y: c.y), d = CGPoint(x: c.x - k * 0.8, y: c.y - k), t = CGMutablePath()
+    t.move(to: CGPoint(x: a.x, y: c.y)); for (x, y) in [(a, b), (b, d), (d, a)] { t.addArc(tangent1End: x, tangent2End: y, radius: s * 0.022) }; t.closeSubpath(); ctx.addPath(t); ctx.fillPath()
+    let bar = CGRect(x: screen.minX + s * 0.07, y: screen.minY + s * 0.042, width: screen.width - s * 0.14, height: s * 0.026), knob = s * 0.034
+    let track = CGMutablePath(); track.addRoundedRect(in: bar, cornerWidth: bar.height / 2, cornerHeight: bar.height / 2); track.addEllipse(in: CGRect(x: bar.minX + bar.width * 0.38 - knob, y: bar.midY - knob, width: knob * 2, height: knob * 2))
+    ctx.addPath(track); ctx.fillPath()
+}
 func draw(_ w: Int, _ h: Int, back: Bool, front: Bool, _ path: String) {
     let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: (back ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue)!
     if back { c.drawLinearGradient(CGGradient(colorsSpace: nil, colors: colors, locations: [0, 1])!, start: CGPoint(x: 0, y: h), end: CGPoint(x: w, y: 0), options: []) }
+    if back { let k = CGFloat(min(w, h)); drawPlayer(in: CGRect(x: (CGFloat(w) - k) / 2, y: (CGFloat(h) - k) / 2, width: k, height: k), ctx: c) }
     if front {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false); let s = CGFloat(min(w, h)), f = NSFont.systemFont(ofSize: s * 0.58, weight: .bold)
         let t = NSAttributedString(string: "Vv", attributes: [.font: f, .foregroundColor: NSColor.white]), z = t.size(); t.draw(at: NSPoint(x: (CGFloat(w) - z.width) / 2, y: CGFloat(h) / 2 - f.capHeight / 2 + f.descender)); NSGraphicsContext.current = nil

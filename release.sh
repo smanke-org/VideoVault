@@ -62,14 +62,13 @@ gh release create "${TAG}" "${VERSIONED}" "${STABLE}" \
   --title "VideoVault ${VERSION}" \
   --notes "${RELEASE_NOTES:-See the commit history for what changed in ${VERSION}.}"
 
-echo "==> Verifying the release assets"
-# The repository is private, so the public latest-download link answers 404 for everyone
-# who isn't signed in; check the asset through the API instead.
-ASSETS=$(gh release view "${TAG}" --json assets --jq '.assets[].name')
-if [[ "${ASSETS}" == *"VideoVault.dmg"* ]]; then
-  echo
-  echo "Released ${TAG}."
-else
-  echo "VideoVault.dmg is missing from ${TAG}. Check the release assets." >&2
-  exit 1
-fi
+echo "==> Verifying the permanent download link"
+# GitHub takes a moment to point the latest-release redirect at a new asset.
+URL="https://github.com/smanke-org/VideoVault/releases/latest/download/VideoVault.dmg"
+for attempt in 1 2 3 4 5 6; do
+  CODE=$(curl -sL -o /dev/null -w "%{http_code}" "${URL}")
+  if [ "${CODE}" = "200" ]; then echo "    ${URL} -> 200"; echo "Released ${TAG}."; exit 0; fi
+  echo "    attempt ${attempt}: ${CODE}, waiting..."; sleep 10
+done
+echo "The download link is not resolving (${CODE}). Check the release assets." >&2
+exit 1

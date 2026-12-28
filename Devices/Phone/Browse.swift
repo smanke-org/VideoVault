@@ -24,12 +24,12 @@ struct BrowseView: View {
         Group {
             if size == .regular {
                 NavigationSplitView {
-                    List(selection: $chosen) { ForEach(model.library?.lists ?? []) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } }.navigationTitle("VideoVault").toolbar { bar }
+                    List(selection: $chosen) { ForEach(model.library?.lists ?? []) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } }.navigationTitle(appTitle).toolbar { bar }
                 } detail: { NavigationStack(path: $path) { detail.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) } } }
                 .onChange(of: chosen) { path = NavigationPath() }
             } else {
                 NavigationStack(path: $path) {
-                    home.navigationTitle("VideoVault").toolbar { bar }.searchable(text: $query, prompt: "Titles and tags")
+                    home.navigationTitle(appTitle).toolbar { bar }.searchable(text: $query, prompt: "Titles and tags")
                         .navigationDestination(for: RemoteList.self) { VideoGrid(list: $0).navigationTitle($0.name) }
                         .navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }
                 }

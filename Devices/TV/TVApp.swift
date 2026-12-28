@@ -81,7 +81,7 @@ struct BrowseView: View {
                     if l.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Import videos with VideoVault on your Mac.")) } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 50) {
-                                HStack { Text("VideoVault").font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
+                                HStack { Text(appTitle).font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
                                 ForEach(model.shelves) { s in Shelf(list: s) }
                                 Playlists()
                             }.padding(.bottom, 60)

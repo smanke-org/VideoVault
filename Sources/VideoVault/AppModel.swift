@@ -1,3 +1,4 @@
+import MacClient
 import AppKit
 import Combine
 import LocalAuthentication
@@ -36,7 +37,9 @@ final class AppModel: ObservableObject {
     }
 
     /// Brings serving in line with the settings.
-    func applyHost() { let s = AppSettings.shared; queue.convertSound = s.convertAudio; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !Self.isTest || TestEnv["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices { host.stop() } }
+    func applyHost() { let s = AppSettings.shared; queue.convertSound = s.convertAudio; host.extraAddress = s.extraAddress; host.playClips = s.playClips; if s.serveDevices, !s.playsFromMac, !Self.isTest || TestEnv["VIDEOVAULT_TEST_PORT"] != nil { host.start() } else if !s.serveDevices || s.playsFromMac { host.stop() } }
+    /// Holding a library and playing from another Mac never go on at once.
+    func changedRole() { PlayFromMac.lock(); host.endAll(); lock(); applyHost(); objectWillChange.send() }
 
     func start() {
         // An iPhone can open the library for a TV. This Mac's own window stays locked.
@@ -52,6 +55,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }; beats += 1; self.coveredBeats = self.isCovered ? self.coveredBeats + 1 : 0
             let limit = AppSettings.shared.autoLockMinutes
             if limit > 0, self.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { self.lock() }
+            if PlayFromMac.isPlaying { self.lastUse = Date() } else if limit > 0, PlayFromMac.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { PlayFromMac.lock() }
             if self.isCovered, !self.queue.isBusy, !self.host.isServing, self.coveredBeats > 1 { self.isCovered = false; self.queue.clearFinished(); self.library.lock() }
             if self.player?.isPlaying == true { self.lastUse = Date(); if beats % 6 == 0 { self.saveHistory() } }
             self.background()
@@ -63,6 +67,7 @@ final class AppModel: ObservableObject {
     var canUseEmergency: Bool { !isCovered }
 
     func lock() {
+        PlayFromMac.lock()
         guard library.state == .open || library.state == .needsNewPasswords else { return }
         for w in NSApp.windows { if let s = w.attachedSheet { w.endSheet(s) } }
         problem = nil; closePlayer(); art.clear(); selection = []; editingTags = false; library.stopArtwork()
@@ -87,7 +92,7 @@ final class AppModel: ObservableObject {
             defer { opening = false }
             do {
                 let p = try await library.player(for: id, at: at); guard isOpen, mine == showing else { return p.close() }
-                p.volume = AppSettings.shared.volume; play = Play(device: Host.current().localizedName ?? "Mac"); p.onChange = { [weak self] in self?.saveHistory() }
+                p.volume = AppSettings.shared.volume; p.isMuted = true; play = Play(device: Host.current().localizedName ?? "Mac"); p.onChange = { [weak self] in self?.saveHistory() }
                 if let f = p.subtitleTracks.firstIndex(where: \.isForced) { p.selectSubtitle(f) }
                 player = p; MainWindow.shared.setPlaying(true, pixels: p.pixels); p.play()
             } catch { problem = error.localizedDescription }

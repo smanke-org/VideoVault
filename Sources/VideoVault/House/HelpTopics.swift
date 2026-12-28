@@ -19,6 +19,7 @@ extension Help {
             .text("A video opens at 100%: one video pixel for each screen pixel. One that's bigger than the screen is made to fit, and a very small one is enlarged a little so the controls fit. The library window gets its own size back when you close the video."),
             .text("Double-click a video to play it. It starts where you left off, or from the beginning once you've seen 95 percent of it. Everything is decoded inside VideoVault and in memory only."),
             .keys([("Space", "Play or pause"), ("← →", "Back or forward 10 seconds"), ("↑ ↓", "Volume"), ("F", "Full screen"), ("M", "Mute"), ("⌘1 to ⌘5", "Rate"), ("Esc", "Back to the library")]),
+            .text("Every video starts muted, on every device. Click Unmute on the picture, press M, or move the volume slider to turn the sound on. On an iPhone or iPad the volume buttons do it too. On an Apple TV, press the remote's center button while Unmute shows, or choose the speaker in the player's controls."),
             .text("The buttons at the bottom right choose the sound track, subtitles, chapter and speed. The More button can use the current picture as the thumbnail, or start the clip there."),
             .text("Subtitles are drawn in one clear style. Bold, italics and position are kept; special fonts and colors aren't."),
         ]),
@@ -69,6 +70,17 @@ extension Help {
             .text("Lost a device? Remove it in Settings › Devices. If you use the emergency words, every device has to be paired again."),
             .tip("If a device can't connect, check that this Mac is awake and that its firewall allows VideoVault to receive connections."),
         ]),
+        HelpTopic(id: "sync", title: "Settings Sync and Scripts", symbol: "arrow.triangle.2.circlepath.icloud", blocks: [
+            .text("Your settings follow you to your other Macs through iCloud Drive: appearance, thumbnails, locking, asking before quitting and the update choices. Turn this off in Settings › General. On an iPhone, iPad and Apple Vision Pro, the quality limits sync the same way; the switch is in their Settings."),
+            .text("Your videos, their names, your passwords, storage places and paired devices never go to iCloud."),
+            .heading("For scripts and AI agents"),
+            .text("The videovault command can show whether the library is locked, lock it, open the window and sync the settings. It says nothing about your videos and can't unlock the library. Run videovault help for the list, or videovault mcp to connect an AI agent."),
+        ]),
+        HelpTopic(id: "play-from-mac", title: "Playing from Another Mac", symbol: "desktopcomputer.and.macbook", blocks: [
+            .text("One Mac holds the library. Your other Macs can play from it: open VideoVault there, choose Play from Another Mac (or Settings › General › This Mac), and type the code that the Mac with the library shows in Settings › Devices when you click Pair a Device."),
+            .text("Opening the library takes Touch ID on the Mac you're using. A Mac without Touch ID asks for its login password. Nothing is stored there. You can play, search, rate and choose library pictures; importing and organizing happen on the Mac that holds the library."),
+            .tip("If the Macs can't find each other, type the other Mac's address under the code. Away from home, connect to your VPN first."),
+        ]),
         HelpTopic(id: "another-mac", title: "Moving to Another Mac", symbol: "macbook.and.iphone", blocks: [
             .text("On the new Mac, choose Open an Existing Library, pick a storage folder, and enter your password or emergency words. That Mac then holds the library, and the old one stops using it the next time it sees that storage."),
             .text("Videos stored on the old Mac's own drive need copying: copy its VideoVault folder to the new Mac, then choose Locate in Settings › Storage."),
@@ -82,7 +94,7 @@ extension Help {
             .text("Open Settings with the gear in the library window's toolbar, or press ⌘,."),
             .text("General: where VideoVault shows (Dock, menu bar, either, both or neither), opening at login, its appearance, asking before quitting, and updates."),
             .text("If you hide VideoVault from both the Dock and the menu bar, open it again from Applications or Spotlight to get back to it."),
-            .text("Updates come from a private GitHub page. VideoVault asks through GitHub's gh tool, so that has to be installed and signed in on this Mac. Nothing about your library is ever sent."),
+            .text("Updates come from VideoVault's public page on GitHub, and are installed only if they're signed by the same developer and checked by Apple. Nothing about your library is ever sent."),
         ]),
     ] }
 }

@@ -1,3 +1,4 @@
+import MacClient
 #if DEBUG
 import Link
 import SwiftUI
@@ -10,6 +11,7 @@ enum Snapshot {
         let e = ProcessInfo.processInfo.environment; guard AppModel.isTest, let out = e["VIDEOVAULT_SHOTS"], let fx = e["VV_FIXTURES"] else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
         if let f = e["VV_SERVE"] { Task { do { try await serve(f.split(separator: ",").map { URL(fileURLWithPath: String($0)) }) } catch { print("SERVE FAILED \(error)"); QuitConfirmation.quitNow() } }; return }
+        if e["VV_CLIENT"] != nil { Task { await client(URL(fileURLWithPath: out)); QuitConfirmation.quitNow() }; return }
         if let big = e["VV_BIG"] { Task { do { try await smooth(URL(fileURLWithPath: big), URL(fileURLWithPath: e["VV_PLACE"] ?? out)) } catch { print("SMOOTH FAILED \(error)") }; QuitConfirmation.quitNow() }; return }
         Task { do { try await run(URL(fileURLWithPath: out), URL(fileURLWithPath: fx)) } catch { print("SNAPSHOT FAILED \(error)") }; QuitConfirmation.quitNow() }
     }
@@ -28,6 +30,18 @@ enum Snapshot {
         guard let w else { return }; print(name, w.frame.size); w.orderFrontRegardless(); try? await Task.sleep(for: .milliseconds(900))
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-o", "-l\(w.windowNumber)", out.appending(path: "\(name).png").path]; try? p.run(); p.waitUntilExit()
     }
+    /// This copy plays from the one that serves: its pages, then a video, locked at the end.
+    static func client(_ out: URL) async {
+        setvbuf(stdout, nil, _IONBF, 0); let w = MainWindow.shared.window
+        if e("VV_TYPED") == nil { await window(w, "30-client-pair", out); return }
+        for _ in 0..<150 { if PlayFromMac.videoCount > 0 { break }; try? await Task.sleep(for: .milliseconds(200)) }
+        print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount) serving \(AppModel.shared.host.isServing)"); await window(w, "31-client-library", out)
+        PlayFromMac.testPlay(); try? await Task.sleep(for: .seconds(4)); await window(w, "32-client-player", out); print("CLIENT", PlayFromMac.testLine())
+        PlayFromMac.testUnmute(); try? await Task.sleep(for: .seconds(1)); print("CLIENT", PlayFromMac.testLine())
+        for _ in 0..<40 where !PlayFromMac.testDone { try? await Task.sleep(for: .milliseconds(500)) }
+        AppModel.shared.lock(); print("CLIENT locked \(!PlayFromMac.isOpen) videos \(PlayFromMac.videoCount)"); await window(w, "33-client-locked", out); try? await Task.sleep(for: .seconds(1))
+    }
+    private static func e(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
     static func host(_ v: some View, _ name: String, _ out: URL, _ size: NSSize = NSSize(width: 640, height: 520)) async {
         let w = NSWindow(contentViewController: NSHostingController(rootView: v.environmentObject(AppModel.shared))); w.setContentSize(size); w.isReleasedWhenClosed = false; w.orderBack(nil); await shot(w, name, out); w.close()
     }

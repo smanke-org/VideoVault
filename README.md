@@ -20,6 +20,11 @@ It is a personal app in development. The Mac library and player are done. The iP
 - **Library pictures:** right-click a playing video on the Mac, hold a finger on it on an iPhone or iPad, or use the picture button on an Apple TV.
 - **Vision Pro:** open the library with Optic ID and play in the system's player, in a window or an environment. Pairs with a typed code.
 - **Apple TV:** browse, rate and play from the Mac over an encrypted connection. Each session is approved with Face ID on the iPhone, which the TV can notify. A backup PIN is optional. Nothing is stored on the TV.
+- **Other Macs:** a Mac can play from the one that holds the library instead of holding its own. It pairs with a typed code and opens with Touch ID, or the login password on a Mac without it. Nothing is stored there.
+- **Sound:** every video starts muted, with an Unmute button on the picture.
+- **Settings sync:** settings follow you through iCloud. Only settings: never anything about the library, where it is, or which devices are paired.
+- **Command line and MCP:** `videovault status | lock | show | sync`. Nothing in it tells about the videos, and it can't unlock.
+- **Updates:** checks this public page, and installs only releases signed by the same developer and notarized by Apple.
 - **Backup:** an encrypted copy on another drive that another Mac can open.
 
 ## Build
@@ -44,7 +49,7 @@ CONFIG=Release Tools/build_devices.sh device
 Tools/test.sh
 ```
 
-`Tools/snap.sh <folder>` walks a test build through every screen with a throwaway library and saves pictures. `Tools/sim.sh <video>` pairs, unlocks and plays with a simulated iPhone and Apple TV; `DEVICE=<id>` uses a real Apple TV. `Tools/sim-phone.sh <video>` opens the library and plays on a simulated iPhone or iPad. `NET="1500 120 20-35"` puts it on a 1.5 Mbps line with a 120 ms round trip and an outage. `STAY=1` leaves either one running for trying by hand.
+`Tools/snap.sh <folder>` walks a test build through every screen with a throwaway library and saves pictures. `Tools/sim.sh <video>` pairs, unlocks and plays with a simulated iPhone and Apple TV; `DEVICE=<id>` uses a real Apple TV. `Tools/sim-mac.sh <video> <folder>` has one Mac copy play from another. `Tools/sim-phone.sh <video>` opens the library and plays on a simulated iPhone or iPad. `NET="1500 120 20-35"` puts it on a 1.5 Mbps line with a 120 ms round trip and an outage. `STAY=1` leaves either one running for trying by hand.
 
 ## Layout
 
@@ -52,6 +57,7 @@ Tools/test.sh
 - `Sources/VaultCore`: encryption, passwords, catalog, locations, import. No screens.
 - `Sources/VideoVault`: the app. `House` holds the parts shared with the other apps.
 - `Sources/Link`: the encrypted connection and pairing, shared by the Mac, Apple TV and iPhone.
+- `Sources/MacClient`: playing from another Mac. Its `Players` folder is a link to the device apps' own.
 - `Devices`: the Apple TV app and the iPhone and iPad app.
 - `Phase0`: throwaway experiments, kept for their results.
 

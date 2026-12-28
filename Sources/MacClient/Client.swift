@@ -1,0 +1,164 @@
+import AppKit
+import AVFoundation
+import Link
+import LocalAuthentication
+import Network
+import SwiftUI
+
+/// Playing a library that another Mac holds. This Mac keeps nothing of it: everything comes over the paired connection.
+@MainActor public enum PlayFromMac {
+    static let model = ClientModel()
+    /// The window takes the size of a video while one plays: (playing, size in pixels).
+    public static var onPlaying: (Bool, CGSize) -> Void = { _, _ in }
+    public static var isPaired: Bool { model.isPaired }
+    public static var isOpen: Bool { model.isOpen }
+    public static var isPlaying: Bool { model.playing.map { !$0.paused } ?? false }
+    public static func start() { model.start() }
+    public static func lock() { if model.isOpen { model.closed(nil) } }
+    public static func unpair() { model.unpair() }
+    public static func toggle() { if let p = model.playing { if p.paused { p.player.play() } else { p.player.pause() } } }
+    public static func skip(_ s: Double) { model.playing?.skip(s) }
+    public static var videoCount: Int { model.library?.videos.count ?? 0 }
+    public static func testPlay() { if let v = model.library?.videos.first { model.play(v, at: 0) } }
+    public static func testLine() -> String { (model.playing?.soundLine() ?? "NOT PLAYING") + String(format: " at %.1f", model.playing?.time ?? 0) }
+    public static func testUnmute() { model.playing?.unmute() }
+    public static var testDone: Bool { model.playing == nil }
+    /// `back` is for a Mac that would rather hold a library itself.
+    public static func view(back: @escaping () -> Void) -> some View { ClientRoot(back: back).environmentObject(model) }
+}
+extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds + s) }
+    func seek(_ t: Double) { let x = min(max(0, t), max(0, video.duration - 0.5)); time = x; player.seek(to: CMTime(seconds: x, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) } }
+
+@MainActor final class ClientModel: LibraryModel {
+    @Published var isPaired = false
+    @Published var isOpen = false
+    @Published var busy: String?
+    @Published var check: String?
+    private var started = false
+    func start() {
+        guard !started else { return }; started = true
+        do { me = try Store.identity() } catch { note = error.localizedDescription; return }
+        if let p = Store.paired, let me { link = p.link(me); isPaired = true }
+        if let t = Debug.env("VV_TYPED"), !t.isEmpty, !isPaired { pair(t, address: Debug.env("VV_ADDRESS") ?? "") }
+    }
+    private func run(_ what: String, _ f: @escaping () async throws -> Void) { guard busy == nil else { return }; busy = what; note = nil; Task { do { try await f() } catch LAError.userCancel { } catch LAError.appCancel { } catch LAError.systemCancel { } catch { note = error.localizedDescription; Debug.log("ERROR \(error)") }; busy = nil; check = nil } }
+    /// `address` is only needed when the Macs can't find each other by themselves.
+    func pair(_ code: String, address: String) {
+        guard let me, let c = TypedCode.read(code) else { note = "That isn't a complete code."; return }
+        let a = address.trimmingCharacters(in: .whitespaces), parts = a.split(separator: ":"), port = parts.count == 2 ? UInt16(parts[1]) ?? 8791 : 8791
+        run("Looking for the other Mac…") { [self] in
+            let h = try await PhoneLink.find(c, me: me, at: a.isEmpty ? nil : .hostPort(host: .init(parts.count == 2 ? String(parts[0]) : a), port: .init(rawValue: port)!)); busy = "Compare this number with the one on the other Mac, then click Pair there."
+            try TouchKeys.make(); let k = try TouchKeys(); check = PhoneLink.check(h, me: me, keys: k)
+            let p = try await PhoneLink.pair(h, me: me, name: "\(Host.current().localizedName ?? "Mac") (Mac)", keys: k); Store.paired = p; link = p.link(me); isPaired = true; Debug.log("PAIRED"); if Debug.env("VV_TYPED") != nil { Task { try? await Task.sleep(for: .milliseconds(300)); self.open() } }
+        }
+    }
+    func open() { run("Opening…") { [self] in guard let link else { return }; let t = try await PhoneLink.open(link) { try await TouchKeys.confirmed() }; enter(t); isOpen = true } }
+    override func closed(_ why: String?) { super.closed(why); isOpen = false; PlayFromMac.onPlaying(false, .zero) }
+    func unpair() { if isOpen { closed(nil) }; Store.reset(); link = nil; isPaired = false; me = try? Store.identity() }
+}
+
+struct ClientRoot: View {
+    let back: () -> Void
+    @EnvironmentObject var model: ClientModel
+    var body: some View {
+        Group {
+            if !model.isPaired { PairPage(back: back) } else if !model.isOpen { ClosedPage(back: back) } else {
+                ZStack {
+                    ClientLibrary().opacity(model.playing == nil ? 1 : 0).disabled(model.playing != nil).accessibilityHidden(model.playing != nil)
+                    if let p = model.playing { ClientPlayer(playing: p).id(p.id) }
+                }
+            }
+        }
+        .onAppear { model.start() }
+        .onChange(of: model.playing?.id) { let v = model.playing?.video; PlayFromMac.onPlaying(v != nil, v.map { CGSize(width: $0.height * 16 / 9, height: $0.height) } ?? .zero) }
+    }
+}
+private struct Page<C: View>: View {
+    let symbol: String, title: String; @ViewBuilder let content: C
+    var body: some View { VStack(spacing: 16) { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.tint); Text(title).font(.title.bold()); content }.multilineTextAlignment(.center).frame(maxWidth: 440).padding(40).frame(maxWidth: .infinity, maxHeight: .infinity) }
+}
+private struct PairPage: View {
+    let back: () -> Void
+    @EnvironmentObject var model: ClientModel
+    @State private var code = ""
+    @State private var address = ""
+    var body: some View {
+        Page(symbol: "macbook.and.iphone", title: "Play from Another Mac") {
+            if let c = model.check { Text(c).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit()); Text(model.busy ?? "").foregroundStyle(.secondary) }
+            else {
+                Text("On the Mac that holds your library, open VideoVault, then Settings › Devices, and click Pair a Device. Type the code it shows here.").foregroundStyle(.secondary)
+                TextField("Code", text: $code, prompt: Text("ABCD-EFGH-JKLM")).font(.title2.monospaced()).textFieldStyle(.roundedBorder).multilineTextAlignment(.center).frame(width: 260).autocorrectionDisabled().onSubmit { model.pair(code, address: address) }
+                TextField("Address", text: $address, prompt: Text("That Mac's address (optional)")).textFieldStyle(.roundedBorder).multilineTextAlignment(.center).frame(width: 260).autocorrectionDisabled().help("Only needed when the Macs can't find each other, for example 10.0.1.20")
+                HStack { Button("Back", action: back); Button("Pair") { model.pair(code, address: address) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(TypedCode.read(code) == nil) }.disabled(model.busy != nil)
+                if let b = model.busy { ProgressView(b).controlSize(.small) }
+            }
+            if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+        }
+    }
+}
+private struct ClosedPage: View {
+    let back: () -> Void
+    @EnvironmentObject var model: ClientModel
+    var body: some View {
+        Page(symbol: "lock.fill", title: "Library Locked") {
+            Text("Your library is on another Mac.").foregroundStyle(.secondary)
+            Button { model.open() } label: { Label(TouchKeys.hasTouchID ? "Open with Touch ID" : "Open", systemImage: TouchKeys.hasTouchID ? "touchid" : "lock.open") }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction).disabled(model.busy != nil)
+            if model.busy != nil { ProgressView().controlSize(.small) }
+            if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+            Menu("More") { Button("Unpair from the Other Mac") { model.unpair() }; Button("Keep a Library on This Mac Instead…", action: back) }.menuStyle(.borderlessButton).fixedSize()
+        }
+    }
+}
+
+struct ClientLibrary: View {
+    @EnvironmentObject var model: ClientModel
+    @State private var chosen: String? = "home"
+    @State private var search = ""
+    private var found: [RemoteVideo] { (model.library?.videos ?? []).filter { v in v.title.localizedStandardContains(search) || v.tags.contains { $0.localizedStandardContains(search) } } }
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $chosen) { Label("Home", systemImage: "house").tag("home"); Section("Playlists") { ForEach(model.library?.lists ?? [], id: \.id) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } } }.navigationSplitViewColumnWidth(min: 170, ideal: 200)
+        } detail: {
+            ScrollView {
+                if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).padding() }
+                if model.library == nil { ProgressView().padding(60) }
+                else if !search.isEmpty { grid(found) }
+                else if let l = chosen.flatMap(model.list) { grid(model.videos(l)) }
+                else { LazyVStack(alignment: .leading, spacing: 24) { ForEach(model.shelves, id: \.id) { l in VStack(alignment: .leading, spacing: 8) { Text(l.name).font(.title2.bold()).padding(.horizontal, 20); ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 16) { ForEach(model.videos(l), id: \.id) { ClientCard(video: $0).frame(width: 220) } }.padding(.horizontal, 20) }.scrollIndicators(.never) } } }.padding(.vertical, 16) }
+            }
+            .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)") }
+        }
+    }
+    private func grid(_ v: [RemoteVideo]) -> some View { Group { if v.isEmpty { ContentUnavailableView("No Videos", systemImage: "film") .padding(.top, 60) } else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], alignment: .leading, spacing: 20) { ForEach(v, id: \.id) { ClientCard(video: $0) } }.padding(20) } } }
+}
+struct ClientCard: View {
+    @EnvironmentObject var model: ClientModel
+    let video: RemoteVideo
+    @State private var picture: NSImage?
+    @State private var clip: Clip?
+    @State private var over = false
+    private var length: String { Duration.seconds(video.duration).formatted(.time(pattern: video.duration >= 3600 ? .hourMinuteSecond : .minuteSecond)) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Color.black.aspectRatio(16 / 9, contentMode: .fit)
+                .overlay { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) } }
+                .overlay { if let clip { ClipView(clip: clip) } }
+                .overlay(alignment: .bottomTrailing) { Text(length).font(.caption.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.6), in: .rect(cornerRadius: 5)).foregroundStyle(.white).padding(6) }
+                .overlay(alignment: .bottom) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * min(1, p / video.duration), height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
+                .clipShape(.rect(cornerRadius: 10)).shadow(radius: over ? 8 : 0)
+            Text(video.title).lineLimit(2).font(.callout.weight(.medium))
+            HStack(spacing: 6) { if video.rating > 0 { Text(String(repeating: "★", count: video.rating)).foregroundStyle(.yellow) }; Text(video.available ? video.summary : "Not available").foregroundStyle(.secondary).lineLimit(1) }.font(.caption)
+        }
+        .opacity(video.available ? 1 : 0.5).contentShape(.rect).onTapGesture(count: 2) { model.play(video, at: nil) }.help("Double-click to play")
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { model.play(video, at: nil) }
+        .contextMenu {
+            Button(video.position == nil ? "Play" : "Resume") { model.play(video, at: nil) }.disabled(!video.available); if video.position != nil { Button("Play from the Beginning") { model.play(video, at: 0) }.disabled(!video.available) }
+            Menu("Rating") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in Button(n == 0 ? "None" : String(repeating: "★", count: n)) { model.rate(video, n) } } }
+        }
+        .onHover { over = $0 }.task(id: video.poster) { picture = await model.art.picture(video, model) }
+        .task(id: over) {
+            guard over else { clip = nil; return }; try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, let l = model.link, let d = try? await l.data(model.path("clip/\(video.id)")), !Task.isCancelled else { return }; clip = Clip(d)
+        }
+    }
+}

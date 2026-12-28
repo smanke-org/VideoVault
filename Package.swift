@@ -20,7 +20,9 @@ let package = Package(
         .target(name: "Link", swiftSettings: [.swiftLanguageMode(.v5)]),
         // The library itself: encryption, passwords, catalog, locations, import. No UI.
         .target(name: "VaultCore", dependencies: ["CMedia", "Link"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .executableTarget(name: "VideoVault", dependencies: ["VaultCore", "Link"], swiftSettings: [.defaultIsolation(MainActor.self), .swiftLanguageMode(.v5)]),
+        // Plays from another Mac. Its Players folder is the device apps' own, so every player works the same way.
+        .target(name: "MacClient", dependencies: ["Link"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .executableTarget(name: "VideoVault", dependencies: ["VaultCore", "Link", "MacClient"], swiftSettings: [.defaultIsolation(MainActor.self), .swiftLanguageMode(.v5)]),
         .testTarget(name: "VaultCoreTests", dependencies: ["VaultCore", "Link", "CMedia", "VideoVaultReader"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

@@ -22,7 +22,7 @@ enum ReleaseNotes {
     /// than that, so every new one shows.
     /// Releases newer than `newAfter` are marked New. Empty if GitHub can't be reached.
     static func fetch(newAfter: String?, through: String, count: Int = recentCount) async -> [Entry] {
-        guard let data = await GitHub.get("repos/\(UpdateController.repository)/releases?per_page=50"),
+        guard let data = try? await GitHub.get("repos/\(UpdateController.repository)/releases?per_page=50"),
               let releases = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
         let entries: [Entry] = releases.compactMap { release in
             guard release["draft"] as? Bool != true, release["prerelease"] as? Bool != true,

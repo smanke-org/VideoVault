@@ -1,6 +1,32 @@
 import SwiftUI
 
 /// The update choices, as a section of General's grouped Form.
+/// The iCloud settings sync, as a section of General's grouped Form.
+struct SyncSection: View {
+    @ObservedObject private var sync = SettingsSync.shared
+    var body: some View {
+        Section {
+            Toggle("Sync settings with your other Macs", isOn: $sync.isEnabled)
+            if sync.isEnabled {
+                LabeledContent {
+                    Button("Sync Now") { sync.syncNow() }.controlSize(.small)
+                } label: {
+                    Group {
+                        if let error = sync.lastError {
+                            Text(error).foregroundStyle(.red)
+                        } else if let date = sync.lastSynced {
+                            Text("Synced \(date.formatted(date: .omitted, time: .shortened))\(sync.lastSource.map { $0 == (Host.current().localizedName ?? "") ? "" : " from \($0)" } ?? "")")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Waiting for iCloud Drive…").foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.caption)
+                }
+            }
+        } header: { Text("iCloud") } footer: { Caption("Appearance, thumbnails, locking, asking before quitting, where VideoVault appears and the update choices follow you to your other Macs. Your videos, passwords, storage places and paired devices are never synced.") }
+    }
+}
 struct UpdateSections: View {
     @ObservedObject private var updater = AutoUpdater.shared
 
@@ -12,7 +38,6 @@ struct UpdateSections: View {
             if updater.policy != .off {
                 UpdateIntervalPicker(interval: $updater.interval)
             }
-            if GitHub.tool == nil { Caption(GitHub.signInNote) }
             LabeledContent("Version \(AppInfo.displayVersion)") {
                 Button("Check Now") { UpdateController.checkForUpdates() }.controlSize(.small)
             }

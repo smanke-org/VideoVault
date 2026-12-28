@@ -68,6 +68,7 @@ struct WelcomeView: View {
                  text: moved ? "Another Mac opened this library and holds it now, so this Mac has stopped using it." : "An encrypted library for your videos. Only this app can open it, and only after you unlock it.") {
                 if moved { Button("Use the Library on This Mac Again…") { mode = .open }.buttonStyle(.borderedProminent); Button("Create a New Library…") { mode = .create } }
                 else { Button("Create a Library") { mode = .create }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction); Button("Open an Existing Library…") { mode = .open } }
+                Button("Play from Another Mac…") { AppSettings.shared.playsFromMac = true }
             }.controlSize(.large)
         case .create: CreateView { mode = .start }
         case .open: OpenView { mode = .start }

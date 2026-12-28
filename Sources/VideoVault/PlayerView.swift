@@ -23,6 +23,7 @@ struct PlayerView: View {
                 if let p = player.problem { VStack(spacing: 12) { Label(p, systemImage: "exclamationmark.triangle.fill"); Button("Close") { model.closePlayer() } }.padding(20).glassEffect(in: .rect(cornerRadius: 16)) }
             }
             .contentShape(.rect).onTapGesture(count: 2) { fullScreen() }.onTapGesture { player.toggle() }.contextMenu { moments; Divider(); Button("Close Video") { model.closePlayer() } }
+            .overlay(alignment: .topTrailing) { if player.isMuted, player.problem == nil { muted } }
             .overlay(alignment: .top) { if visible { top } }
             .overlay(alignment: .bottom) { if visible { bar } }
             .onContinuousHover { if case .active = $0 { lastMove = Date(); controls = true } }
@@ -32,6 +33,13 @@ struct PlayerView: View {
         .onAppear { keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { key($0) ? nil : $0 } }
         .onDisappear { if let keys { NSEvent.removeMonitor(keys) }; keys = nil }
     }
+    /// Every video starts muted. This stays on the picture, smaller while the controls are hidden, until the sound is on.
+    private var muted: some View {
+        Button { player.isMuted = false; if player.volume < 0.05 { player.volume = 0.5 }; lastMove = Date(); controls = true } label: { HStack(spacing: 8) { Image(systemName: "speaker.slash.fill"); if visible { Text("Unmute") } }.font(.system(size: 15, weight: .semibold)).padding(.horizontal, visible ? 16 : 11).frame(height: 38).contentShape(.capsule) }
+            .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).opacity(visible ? 1 : 0.7).foregroundStyle(.white).help("Unmute (M)").accessibilityLabel("Unmute").padding(.trailing, 16).padding(.top, 64)
+    }
+    /// Choosing a volume also turns the sound on.
+    private func loud(_ v: Float) { player.volume = v; if v > 0 { player.isMuted = false } }
     private func fit(_ a: Double, _ s: CGSize) -> CGRect { let w = min(s.width, s.height * a), h = w / max(a, 0.01); return CGRect(x: (s.width - w) / 2, y: (s.height - h) / 2, width: w, height: h) }
 
     private var top: some View {
@@ -48,7 +56,7 @@ struct PlayerView: View {
                 Text("-" + clock(max(0, player.video.duration - (dragging ?? player.time)))).monospacedDigit()
             }.font(.callout)
             HStack(spacing: 18) {
-                HStack(spacing: 6) { button(player.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute (M)") { player.isMuted.toggle() }; Slider(value: $player.volume, in: 0...1).frame(width: 80).accessibilityLabel("Volume") }
+                HStack(spacing: 6) { button(player.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", player.isMuted ? "Unmute (M)" : "Mute (M)") { player.isMuted.toggle() }; Slider(value: Binding(get: { player.isMuted ? 0 : player.volume }, set: { loud($0) }), in: 0...1).frame(width: 80).accessibilityLabel("Volume") }
                 Spacer()
                 button("gobackward.10", "Back 10 seconds (←)") { player.skip(-10) }
                 button(player.hasEnded ? "arrow.counterclockwise" : player.isPlaying ? "pause.fill" : "play.fill", "Play or pause (Space)") { player.toggle() }.font(.title)
@@ -107,8 +115,8 @@ struct PlayerView: View {
         case 49: if !e.isARepeat { player.toggle() }
         case 123: player.skip(-10); controls = true
         case 124: player.skip(10); controls = true
-        case 126: player.volume = min(1, player.volume + 0.05); controls = true
-        case 125: player.volume = max(0, player.volume - 0.05); controls = true
+        case 126: loud(min(1, player.volume + 0.05)); controls = true
+        case 125: loud(max(0, player.volume - 0.05)); controls = true
         case 53: if isFull, player.enteredFullScreen { fullScreen() } else { model.closePlayer() }
         case 3: fullScreen()
         case 46: player.isMuted.toggle()

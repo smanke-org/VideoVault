@@ -1,3 +1,4 @@
+import MacClient
 import SwiftUI
 import VaultCore
 
@@ -5,7 +6,7 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         Group {
-            if model.isCovered { LockedView() } else {
+            if AppSettings.shared.playsFromMac { PlayFromMac.view { AppSettings.shared.playsFromMac = false } } else if model.isCovered { LockedView() } else {
                 switch model.library.state {
                 case .none: WelcomeView(moved: false)
                 case .moved: WelcomeView(moved: true)
@@ -19,7 +20,7 @@ struct RootView: View {
                 }
             }
         }
-        .frame(minWidth: model.player == nil ? 640 : 576, minHeight: model.player == nil ? 420 : 324)
+        .frame(minWidth: 576, minHeight: 324)
         .alert("VideoVault", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) { Button("OK") {} } message: { Text(model.problem ?? "") }
     }
 }

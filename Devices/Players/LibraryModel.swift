@@ -1,6 +1,9 @@
 import AVKit
 import Network
 import SwiftUI
+#if os(macOS)
+import Link
+#endif
 
 /// The open library on this device, and what's playing from it. Everything is in memory and goes when it locks.
 @MainActor class LibraryModel: ObservableObject {

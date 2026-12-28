@@ -23,7 +23,7 @@ struct DeviceSettings: View {
                 ForEach(model.library.devices) { d in
                     let s = h.sessions.first { $0.device == d.id }
                     HStack {
-                        Image(systemName: d.kind == .tv ? "appletv" : d.name.contains("Vision") ? "visionpro" : d.name.contains("iPad") ? "ipad" : "iphone").foregroundStyle(.secondary).frame(width: 24)
+                        Image(systemName: d.kind == .tv ? "appletv" : d.name.hasSuffix("(Mac)") ? "desktopcomputer" : d.name.contains("Vision") ? "visionpro" : d.name.contains("iPad") ? "ipad" : "iphone").foregroundStyle(.secondary).frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) { Text(d.name); Caption(s.map { $0.playing.map { -$0.timeIntervalSinceNow < 90 } ?? false ? "Playing now" : "Connected" } ?? "Paired \(d.added.formatted(date: .abbreviated, time: .omitted))") }
                         Spacer(); if let s { Button("Disconnect") { h.end(s.id) } }
                         Menu { Button("Rename…") { name = d.name; renaming = d }; Button("Remove…", role: .destructive) { removing = d } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(d.name)")
@@ -39,7 +39,7 @@ struct DeviceSettings: View {
                 } else { Button("Pair a Device…") { attempt { try h.startPairing() } }.disabled(!settings.serveDevices) }
                 if let n = h.lastPaired { Label("“\(n)” is paired.", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 Notice(text: error)
-            } header: { Text("Devices") } footer: { Caption("To add an iPhone, iPad or Apple Vision Pro, click Pair a Device. To add an Apple TV, open VideoVault on it and scan its code with a paired iPhone or iPad.") }
+            } header: { Text("Devices") } footer: { Caption("To add an iPhone, iPad, Apple Vision Pro or another Mac, click Pair a Device. To add an Apple TV, open VideoVault on it and scan its code with a paired iPhone or iPad.") }
             .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) { Button("Remove", role: .destructive) { if let d = removing { attempt { try model.library.removeDevice(d.id) } } }; Button("Cancel", role: .cancel) {} } message: { Text("It's cut off right away and has to be paired again to connect.") }
             .alert("Rename Device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) { TextField("Name", text: $name); Button("Cancel", role: .cancel) {}; Button("Rename") { if let d = renaming { let n = name; attempt { try model.library.renameDevice(d.id, to: n) } } } }
             Section {

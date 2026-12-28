@@ -1,6 +1,6 @@
 # VideoVault: plan
 
-Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. The Bedroom Apple TV plays 4K HDR untouched and the Living Room one plays 4K; HDR there needs Match Content turned on, and an iPhone is paired. Phase 4, the iPhone and iPad player, phase 5, slow networks, and phase 6, Vision Pro, are built. The Vision Pro app has only run in the simulator. Real use over the VPN on cellular still has to be tried.
+Written 2026-12-26. Phase 0 test results are in [Phase0/RESULTS.md](Phase0/RESULTS.md); its iPhone checks were skipped and move to phase 3. Phase 1, the Mac library, and phase 2, the Mac player, are built. Phase 3 is built, with Convert Audio. Tested on real Apple TVs, which play 4K HDR untouched; one needs Match Content turned on for HDR. Phase 4, the iPhone and iPad player, phase 5, slow networks, and phase 6, Vision Pro, are built. Real use over the VPN on cellular still has to be tried.
 
 A private, encrypted video library hosted on a Mac and played on Mac, iPhone, iPad, Apple TV, and Vision Pro. One user. No cloud, no App Store.
 
@@ -210,6 +210,15 @@ The security design gets a separate review after phase 1, before real videos go 
 - **Typed code:** apps can't use a Vision Pro's cameras to scan. The Mac also shows its code as twelve characters (60 bits), and the pairing secret is made from them. The Vision Pro finds the Mac on the network, and only the Mac showing that code can prove it. The number on both screens and the yes on the Mac work as on an iPhone. The Mac can be found only while something is being paired.
 - **Apple TV unlock:** the lock screen offers a PIN only if one is set and would work. Notify My iPhone uses tvOS's own list of nearby iPhones, and the one picked gets a notification that opens VideoVault. Only the request's number is sent. The answer still goes through the Mac, signed with Face ID. tvOS requires both apps to share an identifier, so the Apple TV app now uses the iPhone app's, and carries its pairing over from the old one.
 - **Tested in the simulator:** a Vision Pro pairs with the typed code, opens the library with Optic ID, and plays 4K HDR, with jumps of 0.6 seconds or less. Notify My iPhone can only be tried on real devices.
+
+**How a Mac plays from another Mac**
+
+- **One or the other:** Settings › General › This Mac says whether it holds the library or plays from another Mac. Never both at once. The choice belongs to that Mac and isn't synced.
+- **Same player code as the devices:** it pairs as a device does, with the typed code, and streams through the same local relay. An address can be typed when the Macs can't find each other.
+- **Keys:** in the Mac's Secure Enclave, behind Touch ID, or the login password on a Mac without it. Changing the enrolled fingers means pairing again.
+- **Not there:** importing, tags and playlists stay on the Mac that holds the library.
+
+**Settings sync:** Macs share a file in iCloud Drive; iPhone, iPad and Vision Pro use iCloud's key-value store. Last change wins. Import location, serving, addresses and volume stay on each device.
 
 ## 11. Main risks
 

@@ -44,7 +44,12 @@ struct GeneralSettings: View {
             if login.needsApproval { Button("Allow in System Settings…") { login.openLoginItemsSettings() } }
             AppearancePicker(onChange: {}); Toggle("Ask before quitting", isOn: $settings.confirmQuit)
         } header: { Text("VideoVault") } footer: { if !settings.showInDock && !settings.showInMenuBar { Caption(AppPresence.hiddenEverywhereNote(appName: "VideoVault", settingsName: "its window")) } }
+        Section("Library") {
+            Picker("This Mac", selection: $settings.playsFromMac) { Text("Holds the library").tag(false); Text("Plays from another Mac").tag(true) }.disabled(AppModel.shared.queue.isBusy)
+            Caption(settings.playsFromMac ? "The library stays on the other Mac. Pair with it in the main window. A library already on this Mac is kept, locked, and not shared while this is chosen." : "Your devices, and your other Macs, can play from this one once they're paired in Devices.")
+        }
         Section("Thumbnails") { Picker("When pointing at a video", selection: $settings.playClips) { Text("Play a short clip").tag(true); Text("Show the picture only").tag(false) }; Caption("Right-click a video to choose differently for that one. Clips are silent.") }
+        SyncSection()
         UpdateSections()
         Section { Button("What's New in This Version…") { if let w = SettingsWindow.shared.window { WhatsNew.shared.present(on: w, asked: true) } } }
     }

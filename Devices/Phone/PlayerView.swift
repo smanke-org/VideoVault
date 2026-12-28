@@ -25,11 +25,17 @@ struct PlayerView: View {
             if picking { chooser.transition(.opacity) } else if visible, playing.problem == nil { buttons.transition(.opacity) }
             if let p = playing.problem { VStack(spacing: 16) { Text(p).multilineTextAlignment(.center); HStack { Button("Try Again") { playing.load(at: playing.time) }.buttonStyle(.borderedProminent); Button("Close") { model.closePlayer() }.buttonStyle(.bordered) } }.padding(24).background(.regularMaterial, in: .rect(cornerRadius: 20)).frame(maxWidth: 420).padding() }
             if let s = playing.reconnecting ? "Reconnecting to your Mac…" : playing.said { Text(s).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().frame(maxHeight: .infinity, alignment: .top).padding(.top, 70).transition(.opacity) }
+            if playing.muted, !picking, playing.problem == nil { unmute }
             Requests().frame(maxHeight: .infinity, alignment: .top)
         }
         .foregroundStyle(.white).environment(\.colorScheme, .dark).statusBarHidden(!visible).persistentSystemOverlays(visible ? .automatic : .hidden)
         .onAppear { playing.begin() }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)); if controls, !playing.paused, dragging == nil, -touched.timeIntervalSinceNow > 3.5 { withAnimation { controls = false } } } }
+    }
+    /// Stays on the picture until the sound is on, smaller while the controls are hidden.
+    private var unmute: some View {
+        Button { touched = Date(); playing.unmute(); withAnimation { controls = true } } label: { HStack(spacing: 8) { Image(systemName: "speaker.slash.fill"); if visible { Text("Unmute") } }.font(.body.weight(.semibold)).padding(.horizontal, visible ? 16 : 0).frame(minWidth: 44, minHeight: 44).contentShape(.capsule) }
+            .glassEffect(.regular.interactive(), in: .capsule).opacity(visible ? 1 : 0.7).accessibilityLabel("Unmute").padding(.trailing, 16).padding(.top, 64).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
     private func goOn() { withAnimation(.easeOut(duration: 0.2)) { picking = false }; if goesOn { goesOn = false; playing.player.play() }; touched = Date() }
     private func choose() { guard !picking else { return }; goesOn = !playing.paused; playing.player.pause(); withAnimation(.easeOut(duration: 0.2)) { picking = true } }
@@ -63,7 +69,11 @@ struct PlayerView: View {
                 HStack(spacing: 10) {
                     Text(time(dragging ?? playing.time)); Slider(value: Binding(get: { min(dragging ?? playing.time, length) }, set: { dragging = $0 }), in: 0...length) { on in if !on, let d = dragging { jump(d); dragging = nil } }.accessibilityLabel("Position"); Text("-" + time(max(0, length - (dragging ?? playing.time))))
                 }.font(.footnote.monospacedDigit())
-                HStack(spacing: 8) { Spacer(); menus }
+                HStack(spacing: 8) {
+                    Button { touched = Date(); if playing.muted { playing.unmute() } else { playing.muted = true } } label: { Image(systemName: playing.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 36, height: 40).contentShape(.rect) }.accessibilityLabel(playing.muted ? "Unmute" : "Mute")
+                    Slider(value: Binding(get: { playing.muted ? 0 : playing.volume }, set: { touched = Date(); playing.loud($0) }), in: 0...1).frame(minWidth: 50, maxWidth: 130).accessibilityLabel("Volume")
+                    Spacer(minLength: 0); menus
+                }
             }.padding(.horizontal, 16).padding(.vertical, 10).glassEffect(in: .rect(cornerRadius: 22)).frame(maxWidth: 760)
         }.padding(.horizontal, 16).padding(.vertical, 8)
     }

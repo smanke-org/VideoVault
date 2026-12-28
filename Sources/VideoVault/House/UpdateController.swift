@@ -108,11 +108,7 @@ enum UpdateController {
     }
 
     static func fetchLatestRelease() async throws -> Release? {
-        guard let data = await GitHub.get("repos/\(repository)/releases/latest") else {
-            // Nothing published yet is not the same as not being allowed to look.
-            guard await GitHub.canSeeReleases() else { throw fail(GitHub.signInNote) }
-            return nil
-        }
+        guard let data = try await GitHub.get("repos/\(repository)/releases/latest") else { return nil }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String,
               let assets = json["assets"] as? [[String: Any]] else {
@@ -120,7 +116,7 @@ enum UpdateController {
         }
 
         let dmg = assets.first { ($0["name"] as? String)?.hasSuffix(".dmg") == true }
-        guard let urlString = dmg?["url"] as? String,
+        guard let urlString = dmg?["browser_download_url"] as? String,
               let url = URL(string: urlString), url.scheme == "https" else {
             throw fail("The latest release has no disk image to download.")
         }
@@ -149,7 +145,7 @@ enum UpdateController {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
 
         let dmg = staging.appendingPathComponent("update.dmg")
-        guard await GitHub.download(asset: release.downloadURL.absoluteString, to: dmg) else { throw fail("The download failed.") }
+        try await GitHub.download(release.downloadURL, to: dmg)
         // Before the disk image is mounted at all: same developer, notarized by Apple.
         try verifyDiskImage(dmg)
 
@@ -311,7 +307,7 @@ enum UpdateController {
         return (task.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
 
-    private static func fail(_ message: String) -> NSError {
+    nonisolated static func fail(_ message: String) -> NSError {
         NSError(domain: "VideoVault.Update", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: message])
     }

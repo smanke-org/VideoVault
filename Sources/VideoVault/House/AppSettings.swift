@@ -16,7 +16,7 @@ final class AppSettings {
     }()
 
     enum Key {
-        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio"
+        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio", plays = "playsFromAnotherMac"
     }
 
     /// "Ask before quitting" in General.
@@ -35,6 +35,8 @@ final class AppSettings {
     var extraAddress: String { didSet { defaults.set(extraAddress, forKey: Key.address); AppModel.shared.host.extraAddress = extraAddress } }
     /// Off by default: sound is stored untouched, and converted while a device plays it.
     var convertAudio: Bool { didSet { defaults.set(convertAudio, forKey: Key.convert); AppModel.shared.queue.convertSound = convertAudio } }
+    /// This Mac plays from the Mac that holds the library, instead of holding one itself. Belongs to this Mac: never synced.
+    var playsFromMac: Bool { didSet { guard playsFromMac != oldValue else { return }; defaults.set(playsFromMac, forKey: Key.plays); AppModel.shared.changedRole() } }
     var volume: Float { didSet { defaults.set(volume, forKey: Key.volume) } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: Key.grid) } }
 
@@ -55,6 +57,12 @@ final class AppSettings {
         didSet { AppPresence.showInMenuBar = showInMenuBar }
     }
 
+    /// After another Mac's settings were adopted. Reads everything first: each change below is saved again at once.
+    func reload() {
+        let quit = defaults.bool(forKey: Key.confirmQuit), lock = defaults.integer(forKey: Key.autoLock), clips = defaults.bool(forKey: Key.clips), grid = defaults.bool(forKey: Key.grid), convert = defaults.bool(forKey: Key.convert), dock = AppPresence.showInDock, bar = AppPresence.showInMenuBar
+        confirmQuit = quit; autoLockMinutes = lock; playClips = clips; showGrid = grid; convertAudio = convert; showInDock = dock; showInMenuBar = bar
+    }
+
     private init() {
         defaults.register(defaults: [Key.confirmQuit: true, Key.autoLock: 10, Key.clips: true, Key.volume: 1.0, Key.grid: true, Key.serve: true])
         confirmQuit = defaults.bool(forKey: Key.confirmQuit)
@@ -62,6 +70,7 @@ final class AppSettings {
         autoLockMinutes = defaults.integer(forKey: Key.autoLock)
         importTo = defaults.string(forKey: Key.importTo).flatMap(UUID.init)
         serveDevices = defaults.bool(forKey: Key.serve); extraAddress = defaults.string(forKey: Key.address) ?? ""
+        playsFromMac = defaults.bool(forKey: Key.plays) || AppModel.isTest && TestEnv["VV_CLIENT"] != nil
         playClips = defaults.bool(forKey: Key.clips); volume = defaults.float(forKey: Key.volume); showGrid = defaults.bool(forKey: Key.grid)
         showInDock = AppPresence.showInDock
         showInMenuBar = AppPresence.showInMenuBar
