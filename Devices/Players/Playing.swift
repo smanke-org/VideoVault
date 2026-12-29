@@ -66,7 +66,7 @@ import Link
         guard let model, !closed else { return }
         let i = AVPlayerItem(url: model.url(video, quality)); i.preferredForwardBufferDuration = model.isSlow ? 60 : 12; i.startsOnFirstEligibleVariant = true; wants = play; stuck = 0
         if !video.chapters.isEmpty {
-            let marks = video.chapters.enumerated().map { n, c in let m = AVMutableMetadataItem(); m.identifier = .commonIdentifierTitle; m.value = (c.title.isEmpty ? "Chapter \(n + 1)" : c.title) as NSString; m.extendedLanguageTag = "und"
+            let marks = video.chapters.enumerated().map { n, c in let m = AVMutableMetadataItem(); m.identifier = .commonIdentifierTitle; m.value = (c.title.isEmpty || !model.showsTitles ? "Chapter \(n + 1)" : c.title) as NSString; m.extendedLanguageTag = "und"
                 let e = n + 1 < video.chapters.count ? video.chapters[n + 1].start : video.duration; return AVTimedMetadataGroup(items: [m], timeRange: CMTimeRange(start: CMTime(seconds: c.start, preferredTimescale: 600), end: CMTime(seconds: e, preferredTimescale: 600))) }
             #if os(tvOS)
             i.navigationMarkerGroups = [AVNavigationMarkersGroup(title: nil, timedNavigationMarkers: marks)]

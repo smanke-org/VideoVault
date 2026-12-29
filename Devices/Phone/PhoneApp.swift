@@ -90,6 +90,7 @@ struct SettingsView: View {
     @State private var unpairing = false
     @AppStorage(LibraryModel.nearKey) private var near = 0
     @AppStorage(LibraryModel.awayKey) private var away = 1080
+    @AppStorage(Veil.againKey) private var again = true
     @AppStorage(CloudSettings.key) private var syncs = true
     private func limit(_ t: String, _ b: Binding<Int>) -> some View { Picker(t, selection: b) { Text("No Limit").tag(0); ForEach([1080, 720, 480, 360], id: \.self) { Text(verbatim: "Up to \($0)p").tag($0) } } }
     var body: some View {
@@ -104,6 +105,7 @@ struct SettingsView: View {
                 Section { Button { model.scan = .tv } label: { Label("Add Apple TV", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the Apple TV and scan the code it shows. The library on the Mac has to be unlocked.") }
                 #endif
                 Section { limit("On Wi-Fi", $near); limit(Biometry.away, $away) } header: { Text("Automatic Quality") } footer: { Text("Automatic follows your connection, up to the size you choose here. 1080p can use about 4 GB an hour, 720p 2 GB and 480p 1 GB. You can pick any quality while a video plays.") }
+                Section { Toggle("Hide After Unlocking", isOn: $again) } header: { Text("Thumbnails and Titles") } footer: { Text(again ? "Thumbnails and titles are hidden each time you open the library. Tap the eye to show them." : "Thumbnails and titles stay the way you left them, also after you open the library again. Tap the eye to show or hide them.") }
                 Section { Toggle("Sync Settings", isOn: $syncs).onChange(of: syncs) { CloudSettings.shared.turned() } } header: { Text("iCloud") } footer: { Text("The quality limits above follow you to your iPhone, iPad and Apple Vision Pro. Nothing about your videos goes to iCloud.") }
                 Section { Text("VideoVault locks when you've been away from it for a minute. Opening it takes \(Biometry.name). Nothing is kept on this \(Biometry.device).").foregroundStyle(.secondary) } header: { Text("Privacy") }
                 Section { Button("Unpair This \(Biometry.device)…", role: .destructive) { unpairing = true } } footer: { Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")") }

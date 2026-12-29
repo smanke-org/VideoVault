@@ -32,7 +32,7 @@ struct ClientPlayer: View {
     private var top: some View {
         HStack { Button { model.closePlayer() } label: { Label("Library", systemImage: "chevron.left").padding(.horizontal, 12).padding(.vertical, 6).contentShape(.capsule) }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule); Spacer()
             HStack(spacing: 2) { ForEach(1...5, id: \.self) { n in Button { playing.rate(n == playing.rating ? 0 : n) } label: { Image(systemName: n <= playing.rating ? "star.fill" : "star").foregroundStyle(n <= playing.rating ? .yellow : .white) }.buttonStyle(.plain).accessibilityLabel("\(n) stars") } }
-        }.overlay { Text(playing.video.title).font(.headline).lineLimit(1).padding(.horizontal, 130).allowsHitTesting(false) }.padding(.leading, 84).padding(.trailing, 16).padding(.top, 10)
+        }.overlay { VideoTitle(playing.video.title, shown: model.showsTitles).font(.headline).lineLimit(1).padding(.horizontal, 130).allowsHitTesting(false) }.padding(.leading, 84).padding(.trailing, 16).padding(.top, 10)
     }
     /// Every video starts muted. This stays on the picture until the sound is on.
     private var muted: some View {
@@ -47,7 +47,7 @@ struct ClientPlayer: View {
                 Spacer(); button("gobackward.10", "Back 10 seconds (←)") { playing.skip(-10) }; button(playing.paused ? "play.fill" : "pause.fill", "Play or pause (Space)", 22) { toggle() }; button("goforward.10", "Forward 10 seconds (→)") { playing.skip(10) }; Spacer()
                 if playing.sounds.count > 1 { menu("waveform", "Sound") { ForEach(Array(playing.sounds.enumerated()), id: \.offset) { i, n in choice(n, playing.sound == i) { playing.choose(sound: i) } } } }
                 if !playing.video.subtitles.isEmpty { menu("captions.bubble", "Subtitles") { choice("Off", playing.subtitle == nil) { playing.choose(subtitle: nil) }; ForEach(Array(playing.video.subtitles.enumerated()), id: \.offset) { i, s in choice(s.name + (s.forced ? " (forced)" : ""), playing.subtitle == i) { playing.choose(subtitle: i) } } } }
-                if playing.video.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(playing.video.chapters.enumerated()), id: \.offset) { i, c in Button(c.title.isEmpty ? "Chapter \(i + 1)" : c.title) { playing.seek(c.start) } } } }
+                if playing.video.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(playing.video.chapters.enumerated()), id: \.offset) { i, c in Button(c.title.isEmpty || !model.showsTitles ? "Chapter \(i + 1)" : c.title) { playing.seek(c.start) } } } }
                 menu("ellipsis.circle", "More") { Menu("Quality") { ForEach(Quality.allCases, id: \.self) { q in choice(q.name, playing.quality == q) { playing.choose(quality: q) } } }
                     Menu("Speed") { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { r in choice("\(r.formatted())×", playing.player.defaultRate == r) { playing.player.defaultRate = r; if !playing.paused { playing.player.rate = r } } } }; Divider(); moments }
                 button("arrow.up.left.and.arrow.down.right", "Full screen (F)") { fullScreen() }

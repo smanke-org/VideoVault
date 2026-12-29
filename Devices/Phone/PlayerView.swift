@@ -56,7 +56,7 @@ struct PlayerView: View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Button { model.closePlayer() } label: { Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44) }.glassEffect(.regular.interactive(), in: .circle).accessibilityLabel("Close").keyboardShortcut(.cancelAction)
-                Text(playing.video.title).font(.headline).lineLimit(1).shadow(radius: 4); Spacer(minLength: 0)
+                VideoTitle(playing.video.title, shown: model.showsTitles).font(.headline).lineLimit(1).shadow(radius: 4); Spacer(minLength: 0)
             }
             Spacer()
             HStack(spacing: 44) {
@@ -83,7 +83,7 @@ struct PlayerView: View {
         let v = playing.video
         if playing.sounds.count > 1 { menu("waveform", "Sound") { ForEach(Array(playing.sounds.enumerated()), id: \.offset) { i, n in choice(n, playing.sound == i) { playing.choose(sound: i) } } } }
         if !v.subtitles.isEmpty { menu("captions.bubble", "Subtitles") { choice("Off", playing.subtitle == nil) { playing.choose(subtitle: nil) }; ForEach(Array(v.subtitles.enumerated()), id: \.offset) { i, s in choice(s.name + (s.forced ? " (forced)" : ""), playing.subtitle == i) { playing.choose(subtitle: i) } } } }
-        if v.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(v.chapters.enumerated()), id: \.offset) { i, c in Button("\(time(c.start))  \(c.title.isEmpty ? "Chapter \(i + 1)" : c.title)") { jump(c.start) } } } }
+        if v.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(v.chapters.enumerated()), id: \.offset) { i, c in Button("\(time(c.start))  \(c.title.isEmpty || !model.showsTitles ? "Chapter \(i + 1)" : c.title)") { jump(c.start) } } } }
         Button { choose() } label: { Image(systemName: "photo").font(.title3).frame(width: 44, height: 40).contentShape(.rect) }.accessibilityLabel("Library Picture")
         menu("ellipsis.circle", "More") {
             Menu("Quality", systemImage: "gauge.with.dots.needle.50percent") { ForEach(Quality.allCases, id: \.self) { q in choice(q == .automatic && playing.quality == q && playing.height > 0 ? "Automatic (now \(playing.height)p)" : q.name, playing.quality == q) { playing.choose(quality: q) } } }

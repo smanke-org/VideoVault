@@ -109,8 +109,10 @@ enum Snapshot {
         m.importFiles([fx.appending(path: "old.avi")]); try await Task.sleep(for: .seconds(1)); m.queue.clearFinished()
         for (v, t) in zip(l.videos, ["Harbor at Dawn", "Family Trip", "Garden Tour", "Workshop", "Concert", "Beach Day"]) { try l.rename(v.id, to: t) }
         try await l.move([l.videos[0].id], to: l.locations.first { $0.id != l.videos[0].location }!.id); await shot(main, "08-library", out)
-        for v in l.videos.prefix(8) { try? await l.makeArtwork(v.id) }; try l.rate([l.videos[0].id], 4); try l.rate([l.videos[1].id], 5); try l.setTags(l.videos[0].id, ["Travel", "Boats"]); try await l.setBackup(dir("Backup Drive")); try await l.backUp()
+        for v in l.videos.prefix(8) + l.videos.suffix(4) { try? await l.makeArtwork(v.id) }; try l.rate([l.videos[0].id], 4); try l.rate([l.videos[1].id], 5); try l.setTags(l.videos[0].id, ["Travel", "Boats"]); try await l.setBackup(dir("Backup Drive")); try await l.backUp()
         if let v = l.videos.first(where: \.needsSound) { try await l.setSound([v.id], true); try await l.makeSound(v.id); m.selection = [v.id]; m.showInfo = true; await window(main, "16b-converted", out) }
+        do { let s = AppSettings.shared; m.selection = [l.videos[4].id]; m.showInfo = true; await window(main, "16-hidden", out); s.showGrid = false; await window(main, "17-hidden-list", out); s.showGrid = true
+            s.showTitles = true; s.opened(); let a = s.showTitles; s.hideTitlesAgain = false; s.showTitles = true; s.opened(); let b = s.showTitles; s.hideTitlesAgain = true; s.showTitles = true; print("TITLES after unlocking: hides \(!a), keeps \(b)") }
         m.selection = [l.videos[4].id]; m.showInfo = true; await window(main, "16-grid", out); AppSettings.shared.showGrid = false; await window(main, "17-list", out); AppSettings.shared.hideFinished = true; try? l.setPlayed(Set(l.videos.prefix(5).map(\.id)), true); await window(main, "17-list-hidden", out); print("HIDDEN selection \(m.selection.count)"); AppSettings.shared.hideFinished = false; try? l.setPlayed(Set(l.videos.prefix(5).map(\.id)), false); AppSettings.shared.showGrid = true; m.showInfo = false
         if let v = l.videos.first(where: { $0.tracks.count { $0.kind == .audio } == 3 }) {
             let before = main?.frame ?? .zero
@@ -120,7 +122,7 @@ enum Snapshot {
             if let f = l.videos.first(where: { $0.id == v.id }), let c = f.clip, let d = await l.bytes(c, of: f) { let p = ClipPlayer(d), w = NSWindow(contentViewController: NSHostingController(rootView: LayerView(layer: p.layer))); w.setContentSize(NSSize(width: 320, height: 180)); w.isReleasedWhenClosed = false; await window(w, "19-clip", out); p.stop(); w.close() }; print("history: \(l.videos.first { $0.id == v.id }!.position ?? -1)")
         }
         if e("VV_HITS") != nil { try await hits(); m.lock(); exit(0) }
-        for t in ["General", "Security", "Storage", "Devices"] { SettingsWindow.shared.show(tab: t); await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
+        for t in ["General", "Security", "Storage", "Devices"] { SettingsWindow.shared.show(tab: t); if t == "General" { SettingsWindow.shared.window?.setContentSize(NSSize(width: 560, height: 1100)) }; await shot(SettingsWindow.shared.window, "09-settings-\(t.lowercased())", out) }
         if TestEnv["VIDEOVAULT_TEST_PORT"] != nil { try m.host.startPairing(); try await Task.sleep(for: .milliseconds(300)); await shot(SettingsWindow.shared.window, "09-settings-pairing", out); m.host.cancelPairing() }
         // A library file on the drive that this library can't confirm: same length, another owner's numbers.
         let theirs = URL(fileURLWithPath: l.locations[0].path).appending(path: "library.vvault"); await l.syncNow(); var raw = try Data(contentsOf: theirs)
@@ -132,7 +134,7 @@ enum Snapshot {
         do { try await m.unlock(password: "wrong wrong wrong"); print("WRONG PASSWORD ACCEPTED") } catch { print("wrong password: \(error.localizedDescription)") }
         // Locking during an import covers the window at once and closes the library when the import ends.
         try await m.unlock(password: pw); m.queue.pause(true); m.importFiles([fx.appending(path: "edit.mov")]); try await Task.sleep(for: .milliseconds(400)); if let d = m.queue.items.first(where: { if case .duplicate = $0.phase { true } else { false } }) { m.queue.retry(d.id, allowDuplicate: true) }
-        try await Task.sleep(for: .milliseconds(300)); print("busy: \(m.queue.isBusy)"); m.lock(); print("covered: \(m.isCovered) open: \(m.isOpen)"); await shot(main, "14-locked-importing", out)
+        try await Task.sleep(for: .milliseconds(300)); print("busy: \(m.queue.isBusy)"); m.lock(); print("covered: \(m.isCovered) open: \(m.isOpen)"); print("TITLES after locking: \(AppSettings.shared.showTitles)"); await shot(main, "14-locked-importing", out)
         let n = l.videos.count; m.queue.pause(false); await m.queue.finish(); print("imported behind lock: \(l.videos.count - n)"); for _ in 0..<20 where l.state == .open { try await Task.sleep(for: .seconds(1)) }; print("closed after import: \(l.state)")
         try await l.unlock(emergency: words.joined(separator: " ")); await shot(main, "15-after-emergency", out); m.lock(); print("SNAPSHOT DONE")
     }

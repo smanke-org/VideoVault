@@ -1,3 +1,4 @@
+import MacClient
 import SwiftUI
 import VaultCore
 
@@ -7,6 +8,7 @@ struct RemoveVideosSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picked: Set<UUID> = []
     @State private var search = ""
+    @Bindable private var settings = AppSettings.shared
     @State private var bySize = true
     @State private var asking = false
     @State private var busy = false
@@ -20,11 +22,11 @@ struct RemoveVideosSheet: View {
         let chosen = model.library.videos.filter { picked.contains($0.id) }, can = shown.filter { model.library.isAvailable($0) }
         VStack(alignment: .leading, spacing: 12) {
             Text("Remove Videos").font(.title2.bold())
-            HStack { TextField("Search", text: $search, prompt: Text("Titles and tags")).textFieldStyle(.roundedBorder).labelsHidden(); Picker("Sort by", selection: $bySize) { Text("Size").tag(true); Text("Title").tag(false) }.fixedSize() }
+            HStack { TextField("Search", text: $search, prompt: Text("Titles and tags")).textFieldStyle(.roundedBorder).labelsHidden(); Picker("Sort by", selection: $bySize) { Text("Size").tag(true); Text("Title").tag(false) }.fixedSize(); Toggle(isOn: $settings.showTitles) { Label(Veil.name, systemImage: Veil.symbol(settings.showTitles)) }.toggleStyle(.button).labelStyle(.iconOnly).help(settings.showTitles ? "Hide thumbnails and titles" : "Show thumbnails and titles") }
             List(shown) { v in
                 let there = model.library.isAvailable(v)
                 Toggle(isOn: Binding(get: { picked.contains(v.id) }, set: { if $0 { picked.insert(v.id) } else { picked.remove(v.id) } })) {
-                    HStack { Text(v.title).lineLimit(1).truncationMode(.middle); Spacer(minLength: 12); Text(there ? size(v.sizeOnDisk) : "Not connected").foregroundStyle(.secondary).monospacedDigit() }.contentShape(Rectangle())
+                    HStack { VideoTitle(v.title, shown: settings.showTitles).lineLimit(1).truncationMode(.middle); Spacer(minLength: 12); Text(there ? size(v.sizeOnDisk) : "Not connected").foregroundStyle(.secondary).monospacedDigit() }.contentShape(Rectangle())
                 }.toggleStyle(.checkbox).disabled(!there)
             }
             .overlay { if shown.isEmpty { ContentUnavailableView(search.isEmpty ? "No Videos" : "Nothing Found", systemImage: "film") } }
@@ -38,7 +40,7 @@ struct RemoveVideosSheet: View {
             }
         }
         .padding(20).frame(minWidth: 520, idealWidth: 600, minHeight: 380, idealHeight: 480)
-        .confirmationDialog(chosen.count == 1 ? "Remove “\(chosen[0].title)”?" : "Remove \(chosen.count) videos?", isPresented: $asking) {
+        .confirmationDialog(chosen.count == 1 && !settings.showTitles ? "Remove this video?" : chosen.count == 1 ? "Remove “\(chosen[0].title)”?" : "Remove \(chosen.count) videos?", isPresented: $asking) {
             Button("Remove", role: .destructive) { remove(Set(chosen.map(\.id))) }; Button("Cancel", role: .cancel) {}
         } message: { Text("This can't be undone. The library's copy is removed for good, and from the backup the next time it runs. It doesn't go to the Trash. Your original files aren't touched.") }
     }

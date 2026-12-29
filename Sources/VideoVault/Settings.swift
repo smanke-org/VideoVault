@@ -50,7 +50,7 @@ struct GeneralSettings: View {
             Picker("This Mac", selection: $settings.playsFromMac) { Text("Holds the library").tag(false); Text("Plays from another Mac").tag(true) }.disabled(AppModel.shared.queue.isBusy || PlayFromMac.isSending)
             Caption(settings.playsFromMac ? "The library stays on the other Mac. Pair with it in the main window. A library already on this Mac is kept, locked, and not shared while this is chosen." : "Your devices, and your other Macs, can play from this one once they're paired in Devices.")
         }
-        Section("Thumbnails") { Picker("When pointing at a video", selection: $settings.playClips) { Text("Play a short clip").tag(true); Text("Show the picture only").tag(false) }; Caption("Right-click a video to choose differently for that one. Clips are silent.") }
+        Section("Thumbnails") { Picker("When pointing at a video", selection: $settings.playClips) { Text("Play a short clip").tag(true); Text("Show the picture only").tag(false) }; Toggle("Hide thumbnails and titles after unlocking", isOn: $settings.hideTitlesAgain); Caption(settings.hideTitlesAgain ? "They're hidden each time you open the library, until you click the eye in the toolbar." : "They stay the way you left them, also after you open the library again. The eye in the toolbar shows or hides them."); Caption("Right-click a video to choose differently for that one. Clips are silent.") }
         SyncSection()
         UpdateSections()
         Section { Button("What's New in This Version…") { if let w = SettingsWindow.shared.window { WhatsNew.shared.present(on: w, asked: true) } } }

@@ -18,9 +18,12 @@ import Link
 
     /// Leaves out videos that were played to the end. A choice of this device; searching still finds them.
     @Published var hidesFinished = UserDefaults.standard.bool(forKey: "hideFinished") || Debug.env("VV_HIDE") != nil { didSet { UserDefaults.standard.set(hidesFinished, forKey: "hideFinished") } }
-    /// Every list as shown here, without what's hidden.
+    /// Pictures and titles, hidden until they're asked for. A choice of this device.
+    @Published var showsTitles = Debug.env("VV_SHOW") != nil || (!LibraryModel.hidesAgain && UserDefaults.standard.bool(forKey: Veil.shownKey)) { didSet { UserDefaults.standard.set(showsTitles, forKey: Veil.shownKey) } }
+    static var hidesAgain: Bool { UserDefaults.standard.object(forKey: Veil.againKey) as? Bool ?? true }
+    /// Every list as shown here, without what's hidden. Tags say as much as titles, so theirs go with them.
     var lists: [RemoteList] {
-        let l = library?.lists ?? []; guard hidesFinished else { return l }
+        let l = (library?.lists ?? []).filter { showsTitles || !$0.id.hasPrefix("t-") }; guard hidesFinished else { return l }
         return l.map { var x = $0; x.videos = x.videos.filter { byID[$0]?.finished != true }; return x }
     }
 
@@ -39,7 +42,7 @@ import Link
     /// The library was locked, here or on the Mac.
     func closed(_ why: String?) { leave(); note = why }
     func enter(_ t: String) {
-        token = t; note = nil; lastUse = Date(); Debug.log("OPEN")
+        token = t; note = nil; if Self.hidesAgain, Debug.env("VV_SHOW") == nil { showsTitles = false }; lastUse = Date(); Debug.log("OPEN")
         if let h = link { Task { if let x: Hello = try? await h.call("/hello") { await h.learn(x.hosts); if var p = Store.paired { p.hosts = await h.hosts; Store.paired = p } } } }
         watch?.cancel(); watch = Task {
             while !Task.isCancelled {

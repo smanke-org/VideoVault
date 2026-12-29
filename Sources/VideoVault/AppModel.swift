@@ -77,17 +77,17 @@ final class AppModel: ObservableObject {
         PlayFromMac.lock()
         guard library.state == .open || library.state == .needsNewPasswords else { return }
         for w in NSApp.windows { if let s = w.attachedSheet { w.endSheet(s) } }
-        problem = nil; closePlayer(); art.clear(); selection = []; editingTags = false; library.stopArtwork()
+        problem = nil; closePlayer(); art.clear(); AppSettings.shared.opened(); selection = []; editingTags = false; library.stopArtwork()
         if queue.isBusy || host.isServing { isCovered = true } else { queue.clearFinished(); library.lock() }
     }
     func unlock(password: String) async throws {
         if isCovered { try await library.check(password: password); isCovered = false } else { try await library.unlock(password: password) }
-        lastUse = Date()
+        lastUse = Date(); AppSettings.shared.opened()
     }
     func unlockWithTouchID() async throws {
         let c = LAContext(); c.localizedReason = "unlock your video library"; c.localizedFallbackTitle = ""
         if isCovered { try await library.checkTouchID(c); isCovered = false } else { try await library.unlockWithTouchID(c) }
-        lastUse = Date()
+        lastUse = Date(); AppSettings.shared.opened()
     }
 
     // MARK: Playing

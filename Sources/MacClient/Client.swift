@@ -203,10 +203,11 @@ struct ClientLibrary: View {
                 else if let l = chosen.flatMap(model.list) { grid(model.videos(l)) }
                 else { LazyVStack(alignment: .leading, spacing: 24) { ForEach(model.shelves, id: \.id) { l in VStack(alignment: .leading, spacing: 8) { Text(l.name).font(.title2.bold()).padding(.horizontal, 20); cards(model.videos(l)).padding(.horizontal, 20) } } }.padding(.vertical, 16) }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if !sender.items.isEmpty { VStack(spacing: 0) { Divider(); SendPanel(sender: sender) }.background(.bar) } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !sender.items.isEmpty { VStack(spacing: 0) { Divider(); SendPanel(sender: sender, shown: model.showsTitles) }.background(.bar) } }
             .overlay { if targeted { RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
             .dropDestination(for: URL.self) { u, _ in PlayFromMac.send(u); return true } isTargeted: { targeted = $0 }
-            .searchable(text: $search, prompt: "Titles and tags").toolbar { Toggle(isOn: $model.hidesFinished) { Label("Hide Finished Videos", systemImage: "line.3.horizontal.decrease.circle") }.help("Hide videos you've played to the end"); Button { model.managing = true } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.help("Add or remove devices that play from this library"); Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)"); Button { PlayFromMac.settings() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
+            .onChange(of: model.showsTitles) { if chosen != "home", chosen.flatMap(model.list) == nil { chosen = "home" } }
+            .searchable(text: $search, prompt: "Titles and tags").toolbar { Toggle(isOn: $model.hidesFinished) { Label("Hide Finished Videos", systemImage: "line.3.horizontal.decrease.circle") }.help("Hide videos you've played to the end"); Button { model.managing = true } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.help("Add or remove devices that play from this library"); Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)"); Toggle(isOn: $model.showsTitles) { Label(Veil.name, systemImage: Veil.symbol(model.showsTitles)) }.help(model.showsTitles ? "Hide thumbnails and titles" : "Show thumbnails and titles"); Button { PlayFromMac.settings() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
             .sheet(isPresented: $model.managing) { VStack(spacing: 0) { ClientDevices(model: model); Divider(); HStack { Spacer(); Button("Done") { model.managing = false }.keyboardShortcut(.defaultAction) }.padding(14) }.frame(width: 520, height: 480) }
         }
     }
@@ -222,13 +223,13 @@ struct ClientCard: View {
     private var length: String { Duration.seconds(video.duration).formatted(.time(pattern: video.duration >= 3600 ? .hourMinuteSecond : .minuteSecond)) }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Color.black.aspectRatio(16 / 9, contentMode: .fit)
-                .overlay { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) } }
-                .overlay { if let clip { ClipView(clip: clip) } }.overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
+            Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary)
+                .overlay { if let picture, model.showsTitles { Image(nsImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) } }
+                .overlay { if let clip, model.showsTitles { ClipView(clip: clip) } }.overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
                 .overlay(alignment: .bottomTrailing) { Text(length).font(.caption.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.6), in: .rect(cornerRadius: 5)).foregroundStyle(.white).padding(6) }
                 .overlay(alignment: .bottom) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * min(1, p / video.duration), height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                 .clipShape(.rect(cornerRadius: 10)).shadow(radius: over ? 8 : 0)
-            HStack(alignment: .firstTextBaseline, spacing: 5) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 12).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }; Text(video.title).lineLimit(2).font(.callout.weight(.medium)) }
+            HStack(alignment: .firstTextBaseline, spacing: 5) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 12).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }; VideoTitle(video.title, shown: model.showsTitles).lineLimit(2).font(.callout.weight(.medium)) }
             HStack(spacing: 6) { if video.rating > 0 { Text(String(repeating: "★", count: video.rating)).foregroundStyle(.yellow) }; Text(video.available ? video.summary : "Not available").foregroundStyle(.secondary).lineLimit(1) }.font(.caption)
         }
         .opacity(video.available ? 1 : 0.5).contentShape(.rect).onTapGesture(count: 2) { model.play(video, at: nil) }.help("Double-click to play")
@@ -236,11 +237,11 @@ struct ClientCard: View {
         .contextMenu {
             Button(video.position == nil ? "Play" : "Resume") { model.play(video, at: nil) }.disabled(!video.available); if video.position != nil { Button("Play from the Beginning") { model.play(video, at: 0) }.disabled(!video.available) }
             Menu("Rating") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in Button(n == 0 ? "None" : String(repeating: "★", count: n)) { model.rate(video, n) } } }
-            Button("New Random Thumbnail") { model.randomPicture(video) }.disabled(!video.available)
+            Button("New Random Thumbnail") { model.randomPicture(video) }.disabled(!video.available || !model.showsTitles)
         }
-        .onHover { over = $0 }.task(id: video.poster) { picture = await model.art.picture(video, model) }
-        .task(id: [over ? "1" : "0", video.clip?.uuidString]) {
-            clip = nil; guard over else { return }; try? await Task.sleep(for: .milliseconds(350))
+        .onHover { over = $0 }.task(id: [video.poster?.uuidString, model.showsTitles ? "1" : "0"]) { picture = !model.showsTitles ? nil : await model.art.picture(video, model) }
+        .task(id: [over ? "1" : "0", model.showsTitles ? "1" : "0", video.clip?.uuidString]) {
+            clip = nil; guard over, model.showsTitles else { return }; try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, let l = model.link, let d = try? await l.data(model.path("clip/\(video.id)")), !Task.isCancelled else { return }; clip = Clip(d)
         }
     }

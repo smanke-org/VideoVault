@@ -1,3 +1,4 @@
+import MacClient
 import AppKit
 import Observation
 
@@ -16,7 +17,7 @@ final class AppSettings {
     }()
 
     enum Key {
-        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio", plays = "playsFromAnotherMac", finished = "hideFinished"
+        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio", plays = "playsFromAnotherMac", finished = "hideFinished", titles = Veil.shownKey, again = Veil.againKey
     }
 
     /// "Ask before quitting" in General.
@@ -40,6 +41,10 @@ final class AppSettings {
     var volume: Float { didSet { defaults.set(volume, forKey: Key.volume) } }
     /// Leaves out videos that were played to the end. Stays on this Mac.
     var hideFinished: Bool { didSet { defaults.set(hideFinished, forKey: Key.finished) } }
+    /// Pictures and titles, hidden until they're asked for. Both choices stay on this Mac.
+    var showTitles: Bool { didSet { defaults.set(showTitles, forKey: Key.titles) } }
+    var hideTitlesAgain: Bool { didSet { defaults.set(hideTitlesAgain, forKey: Key.again) } }
+    func opened() { if hideTitlesAgain { showTitles = false } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: Key.grid) } }
 
     var didOfferLaunchAtLogin: Bool {
@@ -66,14 +71,14 @@ final class AppSettings {
     }
 
     private init() {
-        defaults.register(defaults: [Key.confirmQuit: true, Key.autoLock: 10, Key.clips: true, Key.volume: 1.0, Key.grid: true, Key.serve: true])
+        defaults.register(defaults: [Key.confirmQuit: true, Key.autoLock: 10, Key.clips: true, Key.volume: 1.0, Key.grid: true, Key.serve: true, Key.again: true])
         confirmQuit = defaults.bool(forKey: Key.confirmQuit)
         convertAudio = defaults.bool(forKey: Key.convert)
         autoLockMinutes = defaults.integer(forKey: Key.autoLock)
         importTo = defaults.string(forKey: Key.importTo).flatMap(UUID.init)
         serveDevices = defaults.bool(forKey: Key.serve); extraAddress = defaults.string(forKey: Key.address) ?? ""
         playsFromMac = defaults.bool(forKey: Key.plays) || AppModel.isTest && TestEnv["VV_CLIENT"] != nil
-        playClips = defaults.bool(forKey: Key.clips); volume = defaults.float(forKey: Key.volume); showGrid = defaults.bool(forKey: Key.grid); hideFinished = defaults.bool(forKey: Key.finished)
+        playClips = defaults.bool(forKey: Key.clips); volume = defaults.float(forKey: Key.volume); showGrid = defaults.bool(forKey: Key.grid); hideFinished = defaults.bool(forKey: Key.finished); hideTitlesAgain = defaults.bool(forKey: Key.again); showTitles = !defaults.bool(forKey: Key.again) && defaults.bool(forKey: Key.titles)
         showInDock = AppPresence.showInDock
         showInMenuBar = AppPresence.showInMenuBar
     }

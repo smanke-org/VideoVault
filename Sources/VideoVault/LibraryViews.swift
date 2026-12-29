@@ -65,7 +65,7 @@ struct LibraryView: View {
                 }
                 Section("Added") { row("Last Import", "square.and.arrow.down", .lastImport); row("Last 30 Days", "calendar", .days(30)); row("Last 90 Days", "calendar", .days(90)) }
                 Section("Rating") { ForEach([5, 4, 3, 2, 1], id: \.self) { n in row(n == 1 ? "1 Star" : "\(n) Stars", "star.fill", .stars(n)) }; row("Unrated", "star", .unrated) }
-                if !model.library.tags.isEmpty { Section("Tags") { ForEach(model.library.tags, id: \.self) { row($0, "tag", .tag($0)) } } }
+                if !model.library.tags.isEmpty, settings.showTitles { Section("Tags") { ForEach(model.library.tags, id: \.self) { row($0, "tag", .tag($0)) } } }
                 Section("Storage") { ForEach(model.library.locations) { l in LocationLabel(location: l).tag(SmartList.location(l.id)) } }
             }.navigationSplitViewColumnWidth(min: 190, ideal: 220)
         } detail: {
@@ -81,6 +81,7 @@ struct LibraryView: View {
             .inspector(isPresented: $model.showInfo) { InfoPanel().inspectorColumnWidth(min: 230, ideal: 270, max: 380) }
         }
         .searchable(text: $search, prompt: "Search titles and tags")
+        .onChange(of: settings.showTitles) { if !settings.showTitles, case .tag = model.sidebar { model.sidebar = .all } }
         .onChange(of: settings.hideFinished) { model.selection = [] }   // nothing hidden stays selected
         .toolbar {
             ToolbarItem { Picker("View", selection: $settings.showGrid) { Label("Grid", systemImage: "square.grid.2x2").tag(true); Label("List", systemImage: "list.bullet").tag(false) }.pickerStyle(.segmented) }
@@ -89,11 +90,12 @@ struct LibraryView: View {
             ToolbarItem { Button { model.chooseFiles() } label: { Label("Import", systemImage: "plus") }.help("Import videos or folders (⌘O)") }
             ToolbarItem { Button { model.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock the library (⌃⌘L)") }
             ToolbarItem { Button { model.showInfo.toggle() } label: { Label("Info", systemImage: "info.circle") }.help("Show information (⌘I)") }
+            ToolbarItem { Toggle(isOn: $settings.showTitles) { Label(Veil.name, systemImage: Veil.symbol(settings.showTitles)) }.help(settings.showTitles ? "Hide thumbnails and titles" : "Show thumbnails and titles") }
             ToolbarItem { Button { SettingsWindow.shared.show() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
         }
         .alert("Rename Video", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) { TextField("Title", text: $newTitle).autocorrectionDisabled(); Button("Cancel", role: .cancel) {}; Button("Rename") { if let v = renaming { let t = newTitle; model.attempt { try model.library.rename(v.id, to: t) } } } }
         .alert("Add Tag", isPresented: $model.editingTags) { TextField("Tag", text: $newTag).autocorrectionDisabled(); Button("Cancel", role: .cancel) { newTag = "" }; Button("Add") { let t = newTag, s = model.selection; newTag = ""; model.attempt { try model.library.addTag(s, t) } } }
-        .confirmationDialog(deleting.count == 1 ? "Delete “\(model.library.videos.first { deleting.contains($0.id) }?.title ?? "")”?" : "Delete \(deleting.count) videos?", isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
+        .confirmationDialog(deleting.count == 1 && !settings.showTitles ? "Delete this video?" : deleting.count == 1 ? "Delete “\(model.library.videos.first { deleting.contains($0.id) }?.title ?? "")”?" : "Delete \(deleting.count) videos?", isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
             Button("Delete", role: .destructive) { let d = deleting; model.selection.subtract(d); model.attempt { try await model.library.delete(d) } }; Button("Cancel", role: .cancel) {}
         } message: { Text("This can't be undone. The library's copy is removed for good, and from the backup the next time it runs. It doesn't go to the Trash. Your original file isn't touched.") }
     }
@@ -122,7 +124,7 @@ struct LibraryView: View {
     }
     private var table: some View {
         Table(shown, selection: $model.selection, sortOrder: $order) {
-            TableColumn("Title", value: \.title) { v in HStack { WatchMark(position: v.position, played: v.played, finished: v.isFinished, size: 12); Text(v.title).lineLimit(1); if !model.library.isAvailable(v) { Image(systemName: "externaldrive.badge.xmark").foregroundStyle(.secondary).help("Its storage isn't connected") } }.opacity(model.library.isAvailable(v) ? 1 : 0.5) }.width(min: 160, ideal: 280)
+            TableColumn("Title", value: \.title) { v in HStack { WatchMark(position: v.position, played: v.played, finished: v.isFinished, size: 12); VideoTitle(v.title, shown: settings.showTitles).lineLimit(1); if !model.library.isAvailable(v) { Image(systemName: "externaldrive.badge.xmark").foregroundStyle(.secondary).help("Its storage isn't connected") } }.opacity(model.library.isAvailable(v) ? 1 : 0.5) }.width(min: 160, ideal: 280)
             TableColumn("Rating", value: \.rating) { v in Stars(rating: v.rating) { n in model.attempt { try model.library.rate([v.id], n) } } }.width(min: 80, ideal: 86)
             TableColumn("Length", value: \.duration) { Text($0.length).monospacedDigit() }.width(min: 60, ideal: 70)
             TableColumn("Picture") { Text($0.resolution) }.width(min: 60, ideal: 90)
@@ -138,11 +140,11 @@ struct LibraryView: View {
         if let v = picked.first {
             if picked.count == 1 {
                 Button(v.position == nil ? "Play" : "Resume") { model.open(v.id) }.disabled(!model.library.isAvailable(v)); if v.position != nil { Button("Play from Beginning") { model.open(v.id, at: 0) }.disabled(!model.library.isAvailable(v)) }
-                Divider(); Button("Rename…") { newTitle = v.title; renaming = v }
+                Divider(); if settings.showTitles { Button("Rename…") { newTitle = v.title; renaming = v } }
             }
             Menu("Rating") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in Button(n == 0 ? "None" : String(repeating: "★", count: n)) { model.attempt { try model.library.rate(ids, n) } } } }
             Button("Add Tag…") { model.selection = ids; model.editingTags = true }
-            Button("New Random Thumbnail") { model.remakeArt(ids, random: true) }.disabled(!picked.contains(where: model.library.isAvailable))
+            Button("New Random Thumbnail") { model.remakeArt(ids, random: true) }.disabled(!settings.showTitles || !picked.contains(where: model.library.isAvailable))
             Menu("Thumbnail") {
                 Button("Same as Settings") { model.attempt { try model.library.setArt(ids, nil) } }; Button("Picture Only") { model.attempt { try model.library.setArt(ids, .image) } }; Button("Play Clip When Pointing") { model.attempt { try model.library.setArt(ids, .clip) } }
                 Divider(); Button("Choose Again Automatically") { model.remakeArt(ids) }
@@ -203,20 +205,20 @@ struct VideoCell: View {
         VStack(alignment: .leading, spacing: 6) {
             Color.clear.aspectRatio(16 / 9, contentMode: .fit)
                 .background { Rectangle().fill(.quaternary) }
-                .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
-                .overlay { if let clip { LayerView(layer: clip.layer) } }.overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
+                .overlay { if let picture, settings.showTitles { Image(decorative: picture, scale: 1).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
+                .overlay { if let clip, settings.showTitles { LayerView(layer: clip.layer) } }.overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
                 .overlay(alignment: .bottomTrailing) { Text(video.length).font(.caption.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(6) }
                 .overlay(alignment: .bottom) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                 .overlay(alignment: .topTrailing) { if !here { Image(systemName: "externaldrive.badge.xmark").padding(6).background(.black.opacity(0.65), in: .circle).foregroundStyle(.white).padding(6).help("Its storage isn't connected") } }
                 .clipShape(.rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(picked ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: picked ? 3 : 1) }
                 .onHover { pointing = $0 }
-            HStack(spacing: 4) { WatchMark(position: video.position, played: video.played, finished: video.isFinished, size: 12); Text(video.title).lineLimit(1) }
+            HStack(spacing: 4) { WatchMark(position: video.position, played: video.played, finished: video.isFinished, size: 12); VideoTitle(video.title, shown: settings.showTitles).lineLimit(1) }
             Stars(rating: video.rating) { n in model.attempt { try model.library.rate([video.id], n) } }
         }
         .opacity(here ? 1 : 0.5).contentShape(.rect)
-        .task(id: [video.poster?.id.uuidString, here ? "1" : "0"]) { if video.poster == nil { picture = nil } else if let p = await model.art.picture(video, model.library) { picture = p } }
-        .task(id: pointing) {
-            clip?.stop(); clip = nil; guard pointing, video.art.map({ $0 == .clip }) ?? settings.playClips, let f = video.clip else { return }
+        .task(id: [video.poster?.id.uuidString, here ? "1" : "0", settings.showTitles ? "1" : "0"]) { if video.poster == nil || !settings.showTitles { picture = nil } else if let p = await model.art.picture(video, model.library) { picture = p } }
+        .task(id: [pointing, settings.showTitles]) {
+            clip?.stop(); clip = nil; guard pointing, settings.showTitles, video.art.map({ $0 == .clip }) ?? settings.playClips, let f = video.clip else { return }
             try? await Task.sleep(for: .milliseconds(350)); guard !Task.isCancelled, let d = await model.library.bytes(f, of: video), !Task.isCancelled else { return }; clip = ClipPlayer(d)
         }
         .onDisappear { clip?.stop(); clip = nil }
@@ -232,15 +234,16 @@ struct InfoPanel: View {
     @EnvironmentObject var model: AppModel
     @State private var title = ""
     @State private var tags = ""
+    @Bindable private var settings = AppSettings.shared
     private var video: Video? { model.selection.count == 1 ? model.library.videos.first { $0.id == model.selection.first } : nil }
     var body: some View {
         if let v = video {
             Form {
-                Section { TextField("Title", text: $title).autocorrectionDisabled().onSubmit { model.attempt { try model.library.rename(v.id, to: title) } }; LabeledContent("Rating") { Stars(rating: v.rating) { n in model.attempt { try model.library.rate([v.id], n) } } }
-                    TextField("Tags", text: $tags, prompt: Text("Separated by commas")).autocorrectionDisabled().onSubmit { model.attempt { try model.library.setTags(v.id, tags.components(separatedBy: ",")) } } }
+                Section { if !settings.showTitles { LabeledContent("Title") { VideoTitle(v.title, shown: false) } } else { TextField("Title", text: $title).autocorrectionDisabled().onSubmit { model.attempt { try model.library.rename(v.id, to: title) } } }; LabeledContent("Rating") { Stars(rating: v.rating) { n in model.attempt { try model.library.rate([v.id], n) } } }
+                    if settings.showTitles { TextField("Tags", text: $tags, prompt: Text("Separated by commas")).autocorrectionDisabled().onSubmit { model.attempt { try model.library.setTags(v.id, tags.components(separatedBy: ",")) } } } }
                 Section("Details") {
                     LabeledContent("Length", value: v.length); LabeledContent("Picture", value: "\(v.picture?.width ?? 0) × \(v.picture?.height ?? 0), \(v.resolution)"); LabeledContent("Format", value: (v.picture?.codec ?? "").uppercased()); LabeledContent("Sound", value: v.soundName); LabeledContent("On devices", value: soundState(v))
-                    LabeledContent("Subtitles", value: "\(v.tracks.count { $0.kind == .subtitle && $0.stored })"); LabeledContent("Size", value: v.sizeOnDisk.formatted(.byteCount(style: .file))); LabeledContent("Added", value: v.added.formatted(date: .abbreviated, time: .shortened)); LabeledContent("Original name", value: v.originalName); LabeledContent("Stored in", value: model.library.locations.first { $0.id == v.location }?.name ?? "")
+                    LabeledContent("Subtitles", value: "\(v.tracks.count { $0.kind == .subtitle && $0.stored })"); LabeledContent("Size", value: v.sizeOnDisk.formatted(.byteCount(style: .file))); LabeledContent("Added", value: v.added.formatted(date: .abbreviated, time: .shortened)); if settings.showTitles { LabeledContent("Original name", value: v.originalName) }; LabeledContent("Stored in", value: model.library.locations.first { $0.id == v.location }?.name ?? "")
                 }
                 Section("History") {
                     LabeledContent("Status", value: WatchMark.name(position: v.position, played: v.played, finished: v.isFinished)); if let p = v.position { LabeledContent("Resumes at", value: Duration.seconds(p).formatted(.time(pattern: .hourMinuteSecond))) }
@@ -283,7 +286,7 @@ struct ImportRow: View {
     var body: some View {
         HStack(spacing: 8) {
             icon.frame(width: 18)
-            Text(item.name).lineLimit(1).truncationMode(.middle)
+            VideoTitle(item.name, shown: AppSettings.shared.showTitles).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 12)
             Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing)
             switch item.phase {
@@ -311,7 +314,7 @@ struct ImportRow: View {
         switch item.phase {
         case .waiting: "Waiting"; case .copying: "Copying"; case .verifying: "Checking the copy"; case .cancelled: "Cancelled"
         case .done: item.notStored.isEmpty ? "Imported and verified" : "Imported, without: \(item.notStored.joined(separator: ", "))"
-        case .duplicate(let t): "Already in the library as “\(t)”"; case .failed(let why): why
+        case .duplicate(let t): AppSettings.shared.showTitles ? "Already in the library as “\(t)”" : "Already in the library"; case .failed(let why): why
         }
     }
 }

@@ -87,7 +87,7 @@ struct BrowseView: View {
                     if l.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Import videos with VideoVault on your Mac.")) } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 50) {
-                                HStack { Text(appTitle).font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.hidesFinished.toggle() } label: { Label(model.hidesFinished ? "Show Finished" : "Hide Finished", systemImage: model.hidesFinished ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") }; NavigationLink(value: "devices") { Label("Devices", systemImage: "laptopcomputer.and.iphone") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
+                                HStack { Text(appTitle).font(.title2.bold()).lineLimit(1).fixedSize(); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly) }; Button { model.hidesFinished.toggle() } label: { Label(model.hidesFinished ? "Show Finished" : "Hide Finished", systemImage: model.hidesFinished ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") }; Button { model.used(); model.showsTitles.toggle() } label: { Label(model.showsTitles ? "Hide Thumbnails" : "Show Thumbnails", systemImage: Veil.symbol(model.showsTitles)) }; NavigationLink(value: "settings") { Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly) }; Button { model.lock() } label: { Label("Lock", systemImage: "lock").labelStyle(.iconOnly) } }.focusSection()
                                 ForEach(model.shelves) { s in Shelf(list: s) }
                                 Playlists()
                             }.padding(.bottom, 60)
@@ -95,9 +95,9 @@ struct BrowseView: View {
                     }
                 } else { VStack(spacing: 30) { ProgressView(); if let n = model.note { Text(n).foregroundStyle(.secondary) } } }
             }
-            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { if $0 == "devices" { let d = DeviceDesk(model) { _ in nil }; DevicesView(desk: d, confirms: nil).task { await d.test() } } else { SearchView() } }
+            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { if $0 == "settings" { SettingsView() } else if $0 == "devices" { let d = DeviceDesk(model) { _ in nil }; DevicesView(desk: d, confirms: nil).task { await d.test() } } else { SearchView() } }
         }
-        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n == "devices" || n == "invite" { path.append("devices") } else if n == "random" { model.randomPicture(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
+        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n == "devices" || n == "invite" { path.append("devices") } else if n == "settings" { path.append("settings") } else if n == "random" { model.randomPicture(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
     }
     @State private var tested = false
 }
@@ -114,6 +114,17 @@ struct Shelf: View {
                 if v.count > 20, let list = model.list(list.id) { NavigationLink(value: list) { VStack { Image(systemName: "square.grid.2x2").font(.largeTitle); Text("See All \(list.videos.count)") }.frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(16 / 9, contentMode: .fit) }.buttonStyle(.card) }
             }.padding(.vertical, 20)
         }.focusSection()
+    }
+}
+struct SettingsView: View {
+    @EnvironmentObject var model: TVModel
+    @AppStorage(Veil.againKey) private var again = true
+    var body: some View {
+        Form {
+            Section { Toggle(Veil.name, isOn: $model.showsTitles); Toggle("Hide After Unlocking", isOn: $again) } header: { Text("Thumbnails and Titles") } footer: { Text(again ? "They're hidden each time you open the library." : "They stay the way you left them, also after you open the library again.") }
+            Section("Library") { Toggle("Hide Finished Videos", isOn: $model.hidesFinished); NavigationLink(value: "devices") { Label("Devices", systemImage: "laptopcomputer.and.iphone") } }
+            Section("About") { LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") }
+        }.navigationTitle("Settings").frame(maxWidth: 1200)
     }
 }
 /// Every list in full, by name.
@@ -154,19 +165,19 @@ struct Card: View {
         VStack(alignment: .leading, spacing: 12) {
             NavigationLink(value: video) {
                 Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary)
-                    .overlay { if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
-                    .overlay { if let clip { ClipView(clip: clip) } }.overlay { if model.making.contains(video.id) { ProgressView() } }
+                    .overlay { if let picture, model.showsTitles { Image(uiImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
+                    .overlay { if let clip, model.showsTitles { ClipView(clip: clip) } }.overlay { if model.making.contains(video.id) { ProgressView() } }
                     .overlay(alignment: .bottomTrailing) { Text(Duration.seconds(video.duration).formatted(.time(pattern: video.duration >= 3600 ? .hourMinuteSecond : .minuteSecond))).font(.caption2.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 3).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(10) }
                     .overlay(alignment: .bottomLeading) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 6).frame(maxHeight: .infinity, alignment: .bottom) } } }
                     .clipped().opacity(video.available ? 1 : 0.4)
-            }.buttonStyle(.card).focused($focused).onPlayPauseCommand { model.play(video, at: nil) }.accessibilityLabel(video.title)
-                .contextMenu { Button("New Random Thumbnail", systemImage: "photo") { model.randomPicture(video) }.disabled(!video.available) }
-            HStack(spacing: 8) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 22); Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").foregroundStyle(.yellow) } }.font(.caption).foregroundStyle(focused ? .primary : .secondary)
+            }.buttonStyle(.card).focused($focused).onPlayPauseCommand { model.play(video, at: nil) }.accessibilityLabel(model.showsTitles ? video.title : "Hidden title")
+                .contextMenu { Button("New Random Thumbnail", systemImage: "photo") { model.randomPicture(video) }.disabled(!video.available || !model.showsTitles) }
+            HStack(spacing: 8) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 22); VideoTitle(video.title, shown: model.showsTitles).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").foregroundStyle(.yellow) } }.font(.caption).foregroundStyle(focused ? .primary : .secondary)
         }
-        .task(id: video.poster) { if let p = await model.art.picture(video, model) { picture = p } }
-        .task(id: [focused ? "1" : "0", video.clip?.uuidString]) {
+        .task(id: [video.poster?.uuidString, model.showsTitles ? "1" : "0"]) { guard model.showsTitles else { picture = nil; return }; if let p = await model.art.picture(video, model) { picture = p } }
+        .task(id: [focused ? "1" : "0", model.showsTitles ? "1" : "0", video.clip?.uuidString]) {
             clip = nil; guard focused else { return }; model.used()
-            guard video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, model.playing == nil, let l = model.link else { return }
+            guard model.showsTitles, video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, model.playing == nil, let l = model.link else { return }
             try? await Task.sleep(for: .milliseconds(700)); guard !Task.isCancelled, let d = try? await l.data(model.path("clip/\(video.id)")), !Task.isCancelled else { return }; clip = Clip(d); Debug.log("CLIP \(d.count)")
         }
         .onDisappear { clip = nil }
@@ -181,11 +192,11 @@ struct DetailView: View {
     var body: some View {
         if let v = model.video(id) {
             HStack(alignment: .top, spacing: 70) {
-                Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary).overlay { if let picture { Image(uiImage: picture).resizable().scaledToFill() } }.clipShape(.rect(cornerRadius: 24)).frame(width: 860)
+                Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary).overlay { if let picture, model.showsTitles { Image(uiImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.system(size: 90)).foregroundStyle(.tertiary) } }.clipShape(.rect(cornerRadius: 24)).frame(width: 860)
                 VStack(alignment: .leading, spacing: 28) {
-                    Text(v.title).font(.title2.bold()).lineLimit(3)
+                    VideoTitle(v.title, shown: model.showsTitles).font(.title2.bold()).lineLimit(3)
                     Text([Duration.seconds(v.duration).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)), v.summary].joined(separator: " · ")).foregroundStyle(.secondary)
-                    if !v.tags.isEmpty { Text(v.tags.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) }
+                    if !v.tags.isEmpty, model.showsTitles { Text(v.tags.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) }
                     if !v.available { Label("The drive it's on isn't connected to the Mac.", systemImage: "externaldrive.badge.xmark").foregroundStyle(.orange) }
                     if v.hdr, needsMatching { Label("This plays without HDR. To get HDR, open Settings › Video and Audio › Match Content on this Apple TV and turn on Match Dynamic Range.", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary) }
                     HStack(spacing: 24) {
@@ -194,7 +205,7 @@ struct DetailView: View {
                     }.disabled(!v.available)
                     HStack(spacing: 6) { ForEach(1...5, id: \.self) { n in Button { model.used(); model.rate(v, n == v.rating ? 0 : n) } label: { Image(systemName: n <= v.rating ? "star.fill" : "star").foregroundStyle(n <= v.rating ? .yellow : .secondary) }.buttonStyle(.borderless).accessibilityLabel("\(n) \(n == 1 ? "star" : "stars")") } }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.task(id: v.poster) { picture = await model.art.picture(v, model) }
+            }.task(id: [v.poster?.uuidString, model.showsTitles ? "1" : "0"]) { picture = !model.showsTitles ? nil : await model.art.picture(v, model) }
         }
     }
 }

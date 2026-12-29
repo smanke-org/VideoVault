@@ -1,3 +1,4 @@
+import MacClient
 import SwiftUI
 import VaultCore
 
@@ -43,7 +44,7 @@ struct PlayerView: View {
     private func fit(_ a: Double, _ s: CGSize) -> CGRect { let w = min(s.width, s.height * a), h = w / max(a, 0.01); return CGRect(x: (s.width - w) / 2, y: (s.height - h) / 2, width: w, height: h) }
 
     private var top: some View {
-        HStack { Button { model.closePlayer() } label: { Label("Library", systemImage: "chevron.left") }.buttonStyle(.glass).help("Back to the library (Esc)"); Spacer(); Text(player.video.title).font(.headline).lineLimit(1).shadow(radius: 4); Spacer()
+        HStack { Button { model.closePlayer() } label: { Label("Library", systemImage: "chevron.left") }.buttonStyle(.glass).help("Back to the library (Esc)"); Spacer(); VideoTitle(player.video.title, shown: AppSettings.shared.showTitles).font(.headline).lineLimit(1).shadow(radius: 4); Spacer()
             Stars(rating: model.library.videos.first { $0.id == player.video.id }?.rating ?? 0) { n in model.attempt { try model.library.rate([player.video.id], n) } } }
             .padding(.leading, isFull ? 16 : 84).padding(.trailing, 16).padding(.top, 10).foregroundStyle(.white)
     }
@@ -70,7 +71,7 @@ struct PlayerView: View {
     @ViewBuilder private var menus: some View {
         if player.audioTracks.count > 1 { menu("waveform", "Sound") { ForEach(Array(player.audioTracks.enumerated()), id: \.offset) { i, t in choice(name(t, i), player.audio == i) { player.selectAudio(i) } } } }
         if !player.subtitleTracks.isEmpty { menu("captions.bubble", "Subtitles") { choice("Off", player.subtitle == nil) { player.selectSubtitle(nil) }; Divider(); ForEach(Array(player.subtitleTracks.enumerated()), id: \.offset) { i, t in choice(name(t, i) + (t.isForced ? " (forced)" : ""), player.subtitle == i) { player.selectSubtitle(i) } } } }
-        if player.video.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(player.video.chapters.enumerated()), id: \.offset) { i, c in choice("\(clock(c.start))  \(c.title.isEmpty ? "Chapter \(i + 1)" : c.title)", player.time >= c.start && player.time < c.end) { player.seek(to: c.start) } } } }
+        if player.video.chapters.count > 1 { menu("list.bullet", "Chapters") { ForEach(Array(player.video.chapters.enumerated()), id: \.offset) { i, c in choice("\(clock(c.start))  \(c.title.isEmpty || !AppSettings.shared.showTitles ? "Chapter \(i + 1)" : c.title)", player.time >= c.start && player.time < c.end) { player.seek(to: c.start) } } } }
         menu("ellipsis.circle", "More") {
             Picker("Speed", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { Text("\($0.formatted())×").tag($0) } }.pickerStyle(.menu)
             Divider(); moments

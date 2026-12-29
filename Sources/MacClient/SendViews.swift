@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Videos being sent to the library on the other Mac.
 struct SendPanel: View {
-    @ObservedObject var sender: Sender
+    @ObservedObject var sender: Sender; let shown: Bool
     var body: some View {
         let done = sender.items.count { $0.isFinished }, n = sender.items.count
         VStack(alignment: .leading, spacing: 8) {
@@ -12,15 +12,15 @@ struct SendPanel: View {
                 if sender.isBusy { Button(sender.isPaused ? "Resume" : "Pause") { sender.pause(!sender.isPaused) }; Button("Cancel All") { sender.cancelAll() } }
                 if done > 0 { Button("Clear Finished") { sender.clearFinished() } }
             }.controlSize(.small)
-            ScrollView { LazyVStack(alignment: .leading, spacing: 6) { ForEach(sender.items) { SendRow(sender: sender, item: $0) } } }.frame(maxHeight: min(150, CGFloat(n) * 26))
+            ScrollView { LazyVStack(alignment: .leading, spacing: 6) { ForEach(sender.items) { SendRow(sender: sender, item: $0, shown: shown) } } }.frame(maxHeight: min(150, CGFloat(n) * 26))
         }.padding(12)
     }
 }
 private struct SendRow: View {
-    let sender: Sender, item: Sender.Item
+    let sender: Sender, item: Sender.Item, shown: Bool
     var body: some View {
         HStack(spacing: 8) {
-            icon.frame(width: 18); Text(item.name).lineLimit(1).truncationMode(.middle); Spacer(minLength: 12)
+            icon.frame(width: 18); VideoTitle(item.name, shown: shown).lineLimit(1).truncationMode(.middle); Spacer(minLength: 12)
             Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing).help(status)
             switch item.phase {
             case .sending, .importing, .verifying: ProgressView(value: item.progress).frame(width: 90); stop
