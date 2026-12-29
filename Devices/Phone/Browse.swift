@@ -3,6 +3,13 @@ import SwiftUI
 private func clock(_ s: Double, _ of: Double) -> String { Duration.seconds(s).formatted(.time(pattern: of >= 3600 ? .hourMinuteSecond : .minuteSecond)) }
 
 private extension View {
+    @ViewBuilder func wideSidebar() -> some View {
+        #if os(visionOS)
+        navigationSplitViewColumnWidth(400)
+        #else
+        self
+        #endif
+    }
     @ViewBuilder func playGlass() -> some View {
         #if os(visionOS)
         glassBackgroundEffect(in: .circle)
@@ -24,12 +31,12 @@ struct BrowseView: View {
         Group {
             if size == .regular {
                 NavigationSplitView {
-                    List(selection: $chosen) { ForEach(model.lists) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } }.navigationTitle(appTitle).toolbar { bar }
+                    List(selection: $chosen) { ForEach(model.lists) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } }.navigationTitle(appTitle).toolbar { bar }.wideSidebar()
                 } detail: { NavigationStack(path: $path) { detail.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) } } }
                 .onChange(of: chosen) { path = NavigationPath() }
             } else {
                 NavigationStack(path: $path) {
-                    home.navigationTitle(appTitle).toolbar { bar }.searchable(text: $query, prompt: "Titles and tags")
+                    home.navigationTitle(appTitle).toolbar { filter; bar }.searchable(text: $query, prompt: "Titles and tags")
                         .navigationDestination(for: RemoteList.self) { VideoGrid(list: $0).navigationTitle($0.name) }
                         .navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }
                 }
@@ -48,14 +55,17 @@ struct BrowseView: View {
     }
     @State private var tested = false
     @State private var managing = false
-    @ToolbarContentBuilder private var bar: some ToolbarContent {
+    /// Beside the videos where there's a sidebar, so the sidebar's title keeps room for the version.
+    @ToolbarContentBuilder private var filter: some ToolbarContent {
         ToolbarItem { Menu("Filter", systemImage: model.hidesFinished ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") { Toggle("Hide Finished Videos", isOn: $model.hidesFinished) } }
+    }
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
         ToolbarItem { Button("Lock", systemImage: "lock") { model.lock() } }; ToolbarItem { Button("Settings", systemImage: "gearshape") { settings = true } }
     }
     private var found: [RemoteVideo] { let q = query.trimmingCharacters(in: .whitespaces); return (model.library?.videos ?? []).filter { v in v.title.localizedStandardContains(q) || v.tags.contains { $0.localizedStandardContains(q) } } }
     @ViewBuilder private var detail: some View {
         if let l = model.library {
-            if l.videos.isEmpty { Empty() } else { VideoGrid(list: query.isEmpty ? chosen.flatMap(model.list) : nil, found: query.isEmpty ? nil : found).navigationTitle(query.isEmpty ? l.lists.first { $0.id == chosen }?.name ?? "" : "Search").searchable(text: $query, prompt: "Titles and tags") }
+            if l.videos.isEmpty { Empty() } else { VideoGrid(list: query.isEmpty ? chosen.flatMap(model.list) : nil, found: query.isEmpty ? nil : found).navigationTitle(query.isEmpty ? l.lists.first { $0.id == chosen }?.name ?? "" : "Search").toolbar { filter }.searchable(text: $query, prompt: "Titles and tags") }
         } else { Loading() }
     }
     @ViewBuilder private var home: some View {
