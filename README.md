@@ -4,6 +4,8 @@ A private, encrypted video library for the Mac. Videos go in with their picture,
 
 One Mac holds the library; your other Macs, iPhone, iPad, Apple TV and Vision Pro play from it. It is a personal app in development. See [PLAN.md](PLAN.md).
 
+![The library on a Mac](docs/videovault-mac-library.webp)
+
 ## Download
 
 ### [⬇ Download VideoVault.dmg](https://github.com/smanke-org/VideoVault/releases/latest/download/VideoVault.dmg)
@@ -47,6 +49,30 @@ Only the Mac app is a ready-made download. The others are built and installed wi
 - **Always available:** paired devices can open the library whenever VideoVault is running on the Mac that holds it, even if nobody has unlocked it there.
 - **Updates:** checks this public page, and installs only releases signed by the same developer and notarized by Apple.
 - **Backup:** an encrypted copy on another drive that another Mac can open.
+
+## On your devices
+
+The videos in these pictures were made for them.
+
+**iPhone:** the library, one video, and playing it.
+
+![VideoVault on an iPhone](docs/videovault-iphone.webp)
+
+**iPad**
+
+<img src="docs/videovault-ipad.webp" alt="VideoVault on an iPad" width="450">
+
+**Apple TV**
+
+![VideoVault on an Apple TV](docs/videovault-apple-tv.webp)
+
+**Apple Vision Pro**
+
+![VideoVault on an Apple Vision Pro](docs/videovault-vision.jpg)
+
+**Devices:** any device with the library open can add, rename and remove the others.
+
+![The paired devices on an Apple TV](docs/videovault-devices.webp)
 
 ## Build
 
