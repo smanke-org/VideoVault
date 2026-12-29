@@ -91,6 +91,8 @@ public struct RemoteVideo: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID, title: String, duration: Double, rating: Int, played: Bool, position: Double?, available: Bool, added: Date
     /// Changes when the picture or clip does.
     public var poster: UUID?, clip: UUID?, playsClip: Bool?
+    /// Played to the end. An older Mac doesn't say.
+    public var finished: Bool?
     public var summary: String, hdr: Bool, height: Int, fps: Double, tags: [String], subtitles: [RemoteTrack], chapters: [RemoteChapter]
     public init(id: UUID, title: String, duration: Double, rating: Int, played: Bool, position: Double?, available: Bool, added: Date, poster: UUID?, clip: UUID?, playsClip: Bool?, summary: String, hdr: Bool, height: Int, fps: Double, tags: [String], subtitles: [RemoteTrack], chapters: [RemoteChapter]) {
         self.id = id; self.title = title; self.duration = duration; self.rating = rating; self.played = played; self.position = position; self.available = available; self.added = added; self.poster = poster; self.clip = clip; self.playsClip = playsClip

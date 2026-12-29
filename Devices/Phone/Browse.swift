@@ -24,7 +24,7 @@ struct BrowseView: View {
         Group {
             if size == .regular {
                 NavigationSplitView {
-                    List(selection: $chosen) { ForEach(model.library?.lists ?? []) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } }.navigationTitle(appTitle).toolbar { bar }
+                    List(selection: $chosen) { ForEach(model.lists) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } }.navigationTitle(appTitle).toolbar { bar }
                 } detail: { NavigationStack(path: $path) { detail.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) } } }
                 .onChange(of: chosen) { path = NavigationPath() }
             } else {
@@ -49,12 +49,13 @@ struct BrowseView: View {
     @State private var tested = false
     @State private var managing = false
     @ToolbarContentBuilder private var bar: some ToolbarContent {
+        ToolbarItem { Menu("Filter", systemImage: model.hidesFinished ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") { Toggle("Hide Finished Videos", isOn: $model.hidesFinished) } }
         ToolbarItem { Button("Lock", systemImage: "lock") { model.lock() } }; ToolbarItem { Button("Settings", systemImage: "gearshape") { settings = true } }
     }
     private var found: [RemoteVideo] { let q = query.trimmingCharacters(in: .whitespaces); return (model.library?.videos ?? []).filter { v in v.title.localizedStandardContains(q) || v.tags.contains { $0.localizedStandardContains(q) } } }
     @ViewBuilder private var detail: some View {
         if let l = model.library {
-            if l.videos.isEmpty { Empty() } else { VideoGrid(list: query.isEmpty ? l.lists.first { $0.id == chosen } : nil, found: query.isEmpty ? nil : found).navigationTitle(query.isEmpty ? l.lists.first { $0.id == chosen }?.name ?? "" : "Search").searchable(text: $query, prompt: "Titles and tags") }
+            if l.videos.isEmpty { Empty() } else { VideoGrid(list: query.isEmpty ? chosen.flatMap(model.list) : nil, found: query.isEmpty ? nil : found).navigationTitle(query.isEmpty ? l.lists.first { $0.id == chosen }?.name ?? "" : "Search").searchable(text: $query, prompt: "Titles and tags") }
         } else { Loading() }
     }
     @ViewBuilder private var home: some View {
@@ -86,7 +87,7 @@ struct Playlists: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Playlists").font(.headline).padding(.bottom, 6)
-            ForEach(model.library?.lists ?? []) { l in NavigationLink(value: l) { HStack(spacing: 12) { Image(systemName: l.symbol).foregroundStyle(.tint).frame(width: 26); Text(l.name); Spacer(); Text("\(l.videos.count)").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.padding(.vertical, 12).contentShape(.rect) }.buttonStyle(.plain); Divider().padding(.leading, 38) }
+            ForEach(model.lists) { l in NavigationLink(value: l) { HStack(spacing: 12) { Image(systemName: l.symbol).foregroundStyle(.tint).frame(width: 26); Text(l.name); Spacer(); Text("\(l.videos.count)").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary) }.padding(.vertical, 12).contentShape(.rect) }.buttonStyle(.plain); Divider().padding(.leading, 38) }
         }.padding(.horizontal, 16)
     }
 }
@@ -95,8 +96,8 @@ struct VideoGrid: View {
     let list: RemoteList?; var found: [RemoteVideo]?
     var body: some View {
         // The list as it is now, not as it was when it was opened.
-        let v = found ?? list.flatMap { l in model.library?.lists.first { $0.id == l.id } }.map(model.videos) ?? []
-        if v.isEmpty { ContentUnavailableView(found == nil ? "No Videos Here" : "Nothing Found", systemImage: found == nil ? "film.stack" : "magnifyingglass") } else {
+        let v = found ?? list.flatMap { model.list($0.id) }.map(model.videos) ?? []
+        if v.isEmpty { ContentUnavailableView(found == nil ? "No Videos Here" : "Nothing Found", systemImage: found == nil ? "film.stack" : "magnifyingglass", description: found == nil && model.hidesFinished ? Text("Finished videos are hidden.") : nil) } else {
             ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: Biometry.cardWidth, maximum: 300), spacing: 14)], alignment: .leading, spacing: 20) { ForEach(v) { Card(video: $0) } }.padding(16) }.refreshable { await model.refresh() }
         }
     }

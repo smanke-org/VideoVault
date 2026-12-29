@@ -194,7 +194,7 @@ struct ClientLibrary: View {
     private var found: [RemoteVideo] { (model.library?.videos ?? []).filter { v in v.title.localizedStandardContains(search) || v.tags.contains { $0.localizedStandardContains(search) } } }
     var body: some View {
         NavigationSplitView {
-            List(selection: $chosen) { Label("Home", systemImage: "house").tag("home"); Section("Playlists") { ForEach(model.library?.lists ?? [], id: \.id) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } } }.navigationSplitViewColumnWidth(min: 170, ideal: 200)
+            List(selection: $chosen) { Label("Home", systemImage: "house").tag("home"); Section("Playlists") { ForEach(model.lists, id: \.id) { l in Label(l.name, systemImage: l.symbol).badge(l.videos.count).tag(l.id) } } }.navigationSplitViewColumnWidth(min: 170, ideal: 200)
         } detail: {
             ScrollView {
                 if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).padding() }
@@ -206,7 +206,7 @@ struct ClientLibrary: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { if !sender.items.isEmpty { VStack(spacing: 0) { Divider(); SendPanel(sender: sender) }.background(.bar) } }
             .overlay { if targeted { RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
             .dropDestination(for: URL.self) { u, _ in PlayFromMac.send(u); return true } isTargeted: { targeted = $0 }
-            .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { model.managing = true } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.help("Add or remove devices that play from this library"); Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)"); Button { PlayFromMac.settings() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
+            .searchable(text: $search, prompt: "Titles and tags").toolbar { Toggle(isOn: $model.hidesFinished) { Label("Hide Finished Videos", systemImage: "line.3.horizontal.decrease.circle") }.help("Hide videos you've played to the end"); Button { model.managing = true } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.help("Add or remove devices that play from this library"); Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)"); Button { PlayFromMac.settings() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
             .sheet(isPresented: $model.managing) { VStack(spacing: 0) { ClientDevices(model: model); Divider(); HStack { Spacer(); Button("Done") { model.managing = false }.keyboardShortcut(.defaultAction) }.padding(14) }.frame(width: 520, height: 480) }
         }
     }

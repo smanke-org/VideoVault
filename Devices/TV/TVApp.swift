@@ -87,7 +87,7 @@ struct BrowseView: View {
                     if l.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Import videos with VideoVault on your Mac.")) } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 50) {
-                                HStack { Text(appTitle).font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; NavigationLink(value: "devices") { Label("Devices", systemImage: "laptopcomputer.and.iphone") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
+                                HStack { Text(appTitle).font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.hidesFinished.toggle() } label: { Label(model.hidesFinished ? "Show Finished" : "Hide Finished", systemImage: model.hidesFinished ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") }; NavigationLink(value: "devices") { Label("Devices", systemImage: "laptopcomputer.and.iphone") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
                                 ForEach(model.shelves) { s in Shelf(list: s) }
                                 Playlists()
                             }.padding(.bottom, 60)
@@ -122,7 +122,7 @@ struct Playlists: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Label("Playlists", systemImage: "list.and.film").font(.headline).foregroundStyle(.secondary)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 3), spacing: 30) { ForEach(model.library?.lists ?? []) { l in NavigationLink(value: l) { HStack { Image(systemName: l.symbol).frame(width: 44); Text(l.name).lineLimit(1); Spacer(minLength: 12); Text("\(l.videos.count)").foregroundStyle(.secondary) }.font(.callout).padding(22) }.buttonStyle(.card) } }.padding(.vertical, 12)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 3), spacing: 30) { ForEach(model.lists) { l in NavigationLink(value: l) { HStack { Image(systemName: l.symbol).frame(width: 44); Text(l.name).lineLimit(1); Spacer(minLength: 12); Text("\(l.videos.count)").foregroundStyle(.secondary) }.font(.callout).padding(22) }.buttonStyle(.card) } }.padding(.vertical, 12)
         }.focusSection()
     }
 }
@@ -130,7 +130,7 @@ struct GridView: View {
     @EnvironmentObject var model: TVModel
     let list: RemoteList
     var body: some View {
-        let now = model.library?.lists.first { $0.id == list.id }
+        let now = model.list(list.id)
         ScrollView { LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: 4), spacing: 50) { ForEach(now.map(model.videos) ?? []) { Card(video: $0) } }.padding(.vertical, 30) }.navigationTitle(list.name).scrollClipDisabled()
     }
 }

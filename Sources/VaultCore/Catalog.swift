@@ -51,6 +51,10 @@ public struct Video: Codable, Hashable, Identifiable, Sendable {
     @Added public var wantsSound = false
     @Added public var soundFailed = false
     @Added public var played = false
+    /// Played to the end at least once. Missing on videos from before this was recorded.
+    public var finished: Bool?
+    /// Played to the end and not started again. For older history: watched, with no place to resume.
+    public var isFinished: Bool { position == nil && (finished ?? played) }
     @Added public var plays: [Play] = []
     @Added public var tags: [String] = []
     /// Where to resume; nil means the beginning.

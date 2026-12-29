@@ -16,7 +16,7 @@ final class AppSettings {
     }()
 
     enum Key {
-        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio", plays = "playsFromAnotherMac"
+        static let confirmQuit = "confirmQuit", autoLock = "autoLockMinutes", importTo = "importTo", clips = "playClips", volume = "volume", grid = "showGrid", serve = "serveDevices", address = "extraAddress", convert = "convertAudio", plays = "playsFromAnotherMac", finished = "hideFinished"
     }
 
     /// "Ask before quitting" in General.
@@ -38,6 +38,8 @@ final class AppSettings {
     /// This Mac plays from the Mac that holds the library, instead of holding one itself. Belongs to this Mac: never synced.
     var playsFromMac: Bool { didSet { guard playsFromMac != oldValue else { return }; defaults.set(playsFromMac, forKey: Key.plays); AppModel.shared.changedRole() } }
     var volume: Float { didSet { defaults.set(volume, forKey: Key.volume) } }
+    /// Leaves out videos that were played to the end. Stays on this Mac.
+    var hideFinished: Bool { didSet { defaults.set(hideFinished, forKey: Key.finished) } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: Key.grid) } }
 
     var didOfferLaunchAtLogin: Bool {
@@ -71,7 +73,7 @@ final class AppSettings {
         importTo = defaults.string(forKey: Key.importTo).flatMap(UUID.init)
         serveDevices = defaults.bool(forKey: Key.serve); extraAddress = defaults.string(forKey: Key.address) ?? ""
         playsFromMac = defaults.bool(forKey: Key.plays) || AppModel.isTest && TestEnv["VV_CLIENT"] != nil
-        playClips = defaults.bool(forKey: Key.clips); volume = defaults.float(forKey: Key.volume); showGrid = defaults.bool(forKey: Key.grid)
+        playClips = defaults.bool(forKey: Key.clips); volume = defaults.float(forKey: Key.volume); showGrid = defaults.bool(forKey: Key.grid); hideFinished = defaults.bool(forKey: Key.finished)
         showInDock = AppPresence.showInDock
         showInMenuBar = AppPresence.showInMenuBar
     }

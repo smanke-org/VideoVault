@@ -33,8 +33,8 @@ extension Library {
         let t = tag.trimmingCharacters(in: .whitespacesAndNewlines); guard !t.isEmpty else { return }
         try change { c in for i in c.videos.indices where ids.contains(c.videos[i].id) && !c.videos[i].tags.contains(where: { $0.lowercased() == t.lowercased() }) { c.videos[i].tags.append(t) } }
     }
-    public func setPlayed(_ ids: Set<UUID>, _ on: Bool) throws { try change { c in for i in c.videos.indices where ids.contains(c.videos[i].id) { c.videos[i].played = on; c.videos[i].position = nil } } }
-    public func clearHistory(_ ids: Set<UUID>) throws { try change { c in for i in c.videos.indices where ids.contains(c.videos[i].id) { c.videos[i].played = false; c.videos[i].position = nil; c.videos[i].plays = [] } } }
+    public func setPlayed(_ ids: Set<UUID>, _ on: Bool) throws { try change { c in for i in c.videos.indices where ids.contains(c.videos[i].id) { c.videos[i].played = on; c.videos[i].finished = on; c.videos[i].position = nil } } }
+    public func clearHistory(_ ids: Set<UUID>) throws { try change { c in for i in c.videos.indices where ids.contains(c.videos[i].id) { c.videos[i].played = false; c.videos[i].finished = false; c.videos[i].position = nil; c.videos[i].plays = [] } } }
 
     /// Records a sitting: call it again with the same play as it goes on. It counts as played after 30 seconds, and once 95% has been
     /// watched the next play starts from the beginning.
@@ -42,10 +42,12 @@ extension Library {
         guard let v = videos.first(where: { $0.id == id }) else { return }
         let done = position >= v.duration * 0.95, short = play.seconds < 5
         try edit(id) { v in
+            let before = v.finished ?? v.isFinished
             v.position = done || position < 5 ? nil : position
-            if short { return }   // opening a video by mistake isn't history
+            v.finished = before; if short { return }   // opening a video by mistake isn't history
             if let i = v.plays.firstIndex(where: { $0.id == play.id }) { v.plays[i] = play } else { v.plays.append(play) }
             if play.seconds >= min(30, v.duration * 0.5) { v.played = true }
+            if done, v.played { v.finished = true }
         }
     }
 }

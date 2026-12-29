@@ -51,10 +51,11 @@ struct LibraryView: View {
     @State private var targeted = false
 
     private var shown: [Video] {
-        let list = model.library.list(model.sidebar ?? .all)
+        let list = visible(model.sidebar ?? .all, all: !search.isEmpty)   // searching finds hidden ones too
         return (search.isEmpty ? list : list.filter { $0.title.localizedStandardContains(search) || $0.tags.contains { $0.localizedStandardContains(search) } }).sorted(using: order)
     }
-    private func row(_ name: String, _ symbol: String, _ s: SmartList) -> some View { Label(name, systemImage: symbol).badge(model.library.list(s).count).tag(s) }
+    private func visible(_ s: SmartList, all: Bool = false) -> [Video] { let l = model.library.list(s); return settings.hideFinished && !all ? l.filter { !$0.isFinished } : l }
+    private func row(_ name: String, _ symbol: String, _ s: SmartList) -> some View { Label(name, systemImage: symbol).badge(visible(s).count).tag(s) }
 
     var body: some View {
         NavigationSplitView {
@@ -80,8 +81,10 @@ struct LibraryView: View {
             .inspector(isPresented: $model.showInfo) { InfoPanel().inspectorColumnWidth(min: 230, ideal: 270, max: 380) }
         }
         .searchable(text: $search, prompt: "Search titles and tags")
+        .onChange(of: settings.hideFinished) { model.selection = [] }   // nothing hidden stays selected
         .toolbar {
             ToolbarItem { Picker("View", selection: $settings.showGrid) { Label("Grid", systemImage: "square.grid.2x2").tag(true); Label("List", systemImage: "list.bullet").tag(false) }.pickerStyle(.segmented) }
+            ToolbarItem { Toggle(isOn: $settings.hideFinished) { Label("Hide Finished Videos", systemImage: "line.3.horizontal.decrease.circle") }.help("Hide videos you've played to the end") }
             if settings.showGrid { ToolbarItem { Menu { sortMenu } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }.help("Sort") } }
             ToolbarItem { Button { model.chooseFiles() } label: { Label("Import", systemImage: "plus") }.help("Import videos or folders (⌘O)") }
             ToolbarItem { Button { model.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock the library (⌃⌘L)") }
@@ -95,7 +98,7 @@ struct LibraryView: View {
         } message: { Text("This can't be undone. The library's copy is removed for good, and from the backup the next time it runs. It doesn't go to the Trash. Your original file isn't touched.") }
     }
     @ViewBuilder private var empty: some View {
-        if model.library.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Drag videos or folders here, or click the plus button.")) } else if !search.isEmpty { ContentUnavailableView.search(text: search) } else { ContentUnavailableView("Nothing Here", systemImage: "film.stack") }
+        if model.library.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Drag videos or folders here, or click the plus button.")) } else if !search.isEmpty { ContentUnavailableView.search(text: search) } else { ContentUnavailableView("Nothing Here", systemImage: "film.stack", description: settings.hideFinished ? Text("Finished videos are hidden.") : nil) }
     }
     @ViewBuilder private var sortMenu: some View {
         let options: [(String, KeyPathComparator<Video>)] = [("Newest First", .init(\.added, order: .reverse)), ("Oldest First", .init(\.added)), ("Title", .init(\.title, comparator: .localizedStandard)), ("Longest First", .init(\.duration, order: .reverse)), ("Highest Rated First", .init(\.rating, order: .reverse)), ("Largest First", .init(\.sizeOnDisk, order: .reverse))]
@@ -146,7 +149,8 @@ struct LibraryView: View {
             }
             let need = picked.filter(\.needsSound)
             if !need.isEmpty { if need.allSatisfy(\.wantsSound) { Button("Remove Converted Audio") { model.setSound(ids, false) } } else { Button("Convert Audio for Devices") { model.setSound(ids, true) } } }
-            Button(picked.allSatisfy(\.played) ? "Mark as Unwatched" : "Mark as Watched") { let on = !picked.allSatisfy(\.played); model.attempt { try model.library.setPlayed(ids, on) } }
+            if !picked.allSatisfy(\.isFinished) { Button("Mark as Watched") { model.attempt { try model.library.setPlayed(ids, true) } } }
+            if picked.contains(where: \.played) { Button("Mark as Unwatched") { model.attempt { try model.library.setPlayed(ids, false) } } }
             Button("Clear Play History") { model.attempt { try model.library.clearHistory(ids) } }
             let places = model.library.locations.filter { l in model.library.status[l.id] == .connected && picked.contains { $0.location != l.id } }
             if !places.isEmpty { Menu("Move to") { ForEach(places) { l in Button(l.name) { move(ids, l) } } }.disabled(moving != nil || model.queue.isBusy || model.library.backupProgress != nil) }

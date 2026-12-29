@@ -16,16 +16,25 @@ import Link
     /// What the way to the Mac carried when last measured, in kbps.
     private var speed: Int?, measured = Date.distantPast
 
+    /// Leaves out videos that were played to the end. A choice of this device; searching still finds them.
+    @Published var hidesFinished = UserDefaults.standard.bool(forKey: "hideFinished") || Debug.env("VV_HIDE") != nil { didSet { UserDefaults.standard.set(hidesFinished, forKey: "hideFinished") } }
+    /// Every list as shown here, without what's hidden.
+    var lists: [RemoteList] {
+        let l = library?.lists ?? []; guard hidesFinished else { return l }
+        return l.map { var x = $0; x.videos = x.videos.filter { byID[$0]?.finished != true }; return x }
+    }
+
     /// The library as rows for a home screen. A video is only in the first row it fits, and what fits nowhere else comes last.
     var shelves: [RemoteList] {
         var seen = Set<UUID>()
-        return (library?.lists ?? []).compactMap { l in
+        let whole = list("all")?.videos.count ?? 0
+        return lists.compactMap { l in
             var l = l; l.videos = l.videos.filter { byID[$0] != nil && seen.insert($0).inserted }; if l.videos.isEmpty { return nil }
-            if l.id == "all", l.videos.count < byID.count { l.name = "More Videos" }; return l
+            if l.id == "all", l.videos.count < whole { l.name = "More Videos" }; return l
         }
     }
     /// The whole list behind a row.
-    func list(_ id: String) -> RemoteList? { library?.lists.first { $0.id == id } }
+    func list(_ id: String) -> RemoteList? { lists.first { $0.id == id } }
 
     /// The library was locked, here or on the Mac.
     func closed(_ why: String?) { leave(); note = why }

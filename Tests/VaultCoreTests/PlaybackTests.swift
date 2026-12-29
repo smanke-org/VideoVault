@@ -94,7 +94,14 @@ private func probe(_ u: URL, _ stream: String) -> Int {
         let now = Date(); for (d, n) in [(29.9, true), (30.1, false)] { #expect(SmartList.days(30).contains(l.videos[0], lastBatch: nil, now: l.videos[0].added.addingTimeInterval(d * 86_400)) == n) }; _ = now
         var p = Play(device: "Mac"); p.seconds = 2; try l.record(ids[0], p, position: 1); #expect(l.videos[0].plays.isEmpty && !l.videos[0].played && l.videos[0].position == nil)
         p.seconds = 20; try l.edit(ids[0]) { $0.duration = 1000 }; try l.record(ids[0], p, position: 500); #expect(l.videos[0].plays.count == 1 && !l.videos[0].played && l.videos[0].position == 500); #expect(l.list(.continueWatching).map(\.id) == [ids[0]])
-        p.seconds = 31; try l.record(ids[0], p, position: 949); #expect(l.videos[0].plays.count == 1 && l.videos[0].played && l.videos[0].position == 949); try l.record(ids[0], p, position: 950); #expect(l.videos[0].position == nil); #expect(l.list(.recentlyPlayed).count == 1 && l.list(.unwatched).count == 2)
+        p.seconds = 31; try l.record(ids[0], p, position: 949); #expect(l.videos[0].plays.count == 1 && l.videos[0].played && l.videos[0].position == 949 && !l.videos[0].isFinished); try l.record(ids[0], p, position: 950); #expect(l.videos[0].position == nil && l.videos[0].isFinished); #expect(l.list(.recentlyPlayed).count == 1 && l.list(.unwatched).count == 2)
+        // Started again, it isn't finished until the end. A look of a few seconds changes nothing, and skipping to the end isn't watching.
+        var again = Play(device: "Mac"); again.seconds = 60; try l.record(ids[0], again, position: 300); #expect(!l.videos[0].isFinished); again.seconds = 90; try l.record(ids[0], again, position: 990); #expect(l.videos[0].isFinished)
+        var peek = Play(device: "Mac"); peek.seconds = 2; try l.record(ids[0], peek, position: 2); #expect(l.videos[0].isFinished); try l.edit(ids[1]) { $0.duration = 1000 }; peek.seconds = 6; try l.record(ids[1], peek, position: 990); #expect(!l.videos[1].isFinished)
+        var part = Play(device: "Mac"); part.seconds = 40; try l.record(ids[1], part, position: 400); part.seconds = 41; try l.record(ids[1], part, position: 2); #expect(l.videos[1].played && l.videos[1].position == nil && !l.videos[1].isFinished)
+        // From before this was recorded: watched, with nothing to resume.
+        try l.edit(ids[1]) { $0.finished = nil }; #expect(l.videos[1].isFinished); try l.record(ids[1], part, position: 400); #expect(!l.videos[1].isFinished)
+        try l.setPlayed([ids[1]], true); #expect(l.videos[1].isFinished); try l.clearHistory([ids[1]]); #expect(!l.videos[1].isFinished && !l.videos[1].played)
         try l.setTags(ids[0], [" Trip ", "trip", "", "Home"]); #expect(l.tags == ["Home", "Trip"]); #expect(l.list(.tag("Trip")).count == 1)
         l.lock(); try await l.unlock(password: password); #expect(l.videos[0].plays.first?.seconds == 31 && l.videos[0].rating == 4)
         // A library file from before these fields existed still opens.

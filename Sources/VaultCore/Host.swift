@@ -380,9 +380,10 @@ import UniformTypeIdentifiers
         return RemoteLibrary(version: tag, playClips: playClips, videos: l.videos.map { v in
             let t = v.tracks.first { $0.kind == .video }, h = t?.height ?? 0, w = t?.width ?? 0
             let size = w > 3000 || h > 1500 ? "4K" : w > 1800 || h > 1000 ? "1080p" : w > 1200 || h > 700 ? "720p" : "SD", sound = v.tracks.first { $0.kind == .audio }.map { [1: "Mono", 2: "Stereo", 6: "5.1", 8: "7.1"][$0.channels] ?? "\($0.channels) channels" }
-            return RemoteVideo(id: v.id, title: v.title, duration: v.duration, rating: v.rating, played: v.played, position: v.position, available: l.isAvailable(v), added: v.added, poster: v.poster?.id, clip: v.clip?.id, playsClip: v.art.map { $0 == .clip },
+            var r = RemoteVideo(id: v.id, title: v.title, duration: v.duration, rating: v.rating, played: v.played, position: v.position, available: l.isAvailable(v), added: v.added, poster: v.poster?.id, clip: v.clip?.id, playsClip: v.art.map { $0 == .clip },
                                summary: [size, (t?.hdr ?? 0) > 0 ? "HDR" : nil, sound].compactMap { $0 }.joined(separator: " · "), hdr: (t?.hdr ?? 0) > 0, height: h, fps: t?.fps ?? 0, tags: v.tags,
                                subtitles: v.tracks.filter { $0.kind == .subtitle && $0.stored }.enumerated().map { RemoteTrack(name: Streamer.name($1, $0), language: $1.language, forced: $1.isForced, isDefault: $1.isDefault) }, chapters: v.chapters.count > 1 ? v.chapters.map { RemoteChapter(start: $0.start, title: $0.title) } : [])
+            r.finished = v.isFinished; return r
         }, lists: lists)
     }
 }

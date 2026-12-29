@@ -26,7 +26,8 @@ extension Help {
         HelpTopic(id: "organizing", title: "Playlists, Ratings and Tags", symbol: "star", blocks: [
             .text("The playlists in the sidebar fill themselves. Each star playlist holds exactly that rating. Last Import is the most recent import you started."),
             .text("Click the stars under a video to rate it, and the same star again to clear it. Right-click to add tags, mark it watched, or change its thumbnail. ⌘I shows its details and play history."),
-            .text("A video counts as watched after 30 seconds of playing."),
+            .text("A video counts as watched after 30 seconds of playing, and as finished once you've played it to the end."),
+            .text("To hide finished videos, click the filter button in the toolbar and click it again to see them. On an iPhone, iPad or Vision Pro, tap the filter button and turn on Hide Finished Videos. On an Apple TV, choose Hide Finished at the top. Each device keeps its own choice. Searching still finds hidden videos, and one you start again comes back until you finish it. Mark as Watched counts as finished too."),
             .text("VideoVault picks each thumbnail and a silent 10-second clip by itself, on this Mac. Point at a video to see the clip. New videos get theirs within a few minutes, also while VideoVault is locked but a device has the library open."),
             .text("Don't like one, or is it missing? Right-click the video and choose New Random Thumbnail for a picture from somewhere else in it. That also works on a Mac that plays from this one. On an iPhone, iPad, Apple TV or Apple Vision Pro, press and hold the video."),
         ]),
