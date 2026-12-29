@@ -8,6 +8,9 @@ import Vision
 enum Artwork {
     struct Result: Sendable { var poster: Data, clip: Data?, posterTime: Double, clipStart: Double }
     static let clipLength = 10.0
+    /// Goes up when videos that had no usable picture before should be tried again.
+    static let way = 1
+    enum Choice: Sendable { case best, at(Double), random(not: Double?) }
     private static let context = CIContext(options: [.cacheIntermediates: false]), sdr = CGColorSpace(name: CGColorSpace.itur_709)!
 
     /// The picture as people see it: turned upright, with square pixels, and brought into the normal brightness range.
@@ -37,24 +40,43 @@ enum Artwork {
         return s
     }
 
-    static func make(_ v: Video, _ r: VaultReader, at: Double?, clipAt: Double?, gate: Gate) async throws -> Result {
-        let d = try TrackDecoder(r, .video), turn = d.rotation; var best: (Double, Double, CIImage)?
-        if let at {
-            try d.seek(at); while let p = try d.picture() { best = (0, p.pts, image(p.buffer, turn, width: 960)); if p.pts + p.duration > at { break } }
-        } else {
+    /// Black, white or empty pictures say nothing about a video.
+    private static func isBlank(_ g: CGImage) -> Bool { let m = measure(g); return m.mean < 28 || m.mean > 235 || m.spread < 14 }
+
+    static func make(_ v: Video, _ r: VaultReader, _ choice: Choice, clipAt: Double?, gate: Gate) async throws -> Result {
+        var d = try TrackDecoder(r, .video); let turn = d.rotation; var best: (Double, Double, CIImage)?, trouble: Error?
+        func exactly(_ at: Double) throws { try d.seek(at); while let p = try d.picture() { try gate.pass(); best = (0, p.pts, image(p.buffer, turn, width: 960)); if p.pts + p.duration > at { break } } }
+        switch choice {
+        case .at(let at): try exactly(at)
+        case .random(let old):
+            // Somewhere clearly else, and not a black or empty picture unless there's nothing better.
+            let far = min(10, v.duration * 0.1); var spare: (Double, Double, CIImage)?
+            for _ in 0..<8 {
+                try gate.pass(); var t = 0.0; repeat { t = v.duration * .random(in: 0.02...0.96) } while old.map { abs($0 - t) < far } ?? false
+                best = nil; do { try exactly(t) } catch { try gate.pass(); trouble = error; best = nil; d = try TrackDecoder(r, .video); continue }
+                guard let b = best, let g = bitmap(b.2) else { continue }; if !isBlank(g) { break }; spare = spare ?? b; best = nil
+            }
+            best = best ?? spare
+        case .best:
             let n = v.duration < 20 ? 8 : 20
             for k in 0..<n {
-                try gate.pass(); try d.seek(v.duration * (0.06 + 0.76 * Double(k) / Double(n - 1))); guard let p = try d.picture() else { continue }
-                if best?.1 == p.pts { continue }
-                let i = image(p.buffer, turn, width: 960); guard let g = bitmap(image(p.buffer, turn, width: 512)) else { continue }; let s = await score(g)
-                if best == nil || s > best!.0 { best = (s, p.pts, i) }
+                try gate.pass()
+                // One bad spot doesn't cost the video its picture.
+                do {
+                    try d.seek(v.duration * (0.06 + 0.76 * Double(k) / Double(n - 1))); guard let p = try d.picture(), best?.1 != p.pts else { continue }
+                    let i = image(p.buffer, turn, width: 960); guard let g = bitmap(image(p.buffer, turn, width: 512)) else { continue }; let s = await score(g)
+                    if best == nil || s > best!.0 { best = (s, p.pts, i) }
+                } catch { try gate.pass(); trouble = error; d = try TrackDecoder(r, .video) }
             }
+            if best == nil { try gate.pass(); d = try TrackDecoder(r, .video); if let p = try d.picture() { best = (0, p.pts, image(p.buffer, turn, width: 960)) } }   // as it opens
         }
+        if best == nil, let trouble { throw trouble }
         guard let best, let g = bitmap(best.2) else { throw VaultError.media("No picture could be made.") }
         let out = NSMutableData(); guard let dst = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 1, nil) else { throw VaultError.media("No picture could be made.") }
         CGImageDestinationAddImage(dst, g, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary); guard CGImageDestinationFinalize(dst) else { throw VaultError.media("No picture could be made.") }
         let start = max(0, min(clipAt ?? best.1 - 2, v.duration - clipLength))
-        return Result(poster: out as Data, clip: try await clip(d, turn, start, gate), posterTime: best.1, clipStart: start)
+        var moving: Data?; do { moving = try await clip(d, turn, start, gate) } catch { try gate.pass() }   // a picture alone is still worth having
+        return Result(poster: out as Data, clip: moving, posterTime: best.1, clipStart: start)
     }
 
     private final class Collector: NSObject, AVAssetWriterDelegate, @unchecked Sendable { var data = Data(); func assetWriter(_ w: AVAssetWriter, didOutputSegmentData d: Data, segmentType: AVAssetSegmentType) { data.append(d) } }
@@ -104,8 +126,15 @@ public final class ClipPlayer: @unchecked Sendable {
 }
 
 extension Library {
+    /// A picture from somewhere else in the video. A clip that started with the old picture goes along; one that was chosen by hand stays.
+    public func makeRandomArtwork(_ id: UUID) async throws {
+        guard let v = videos.first(where: { $0.id == id }) else { throw VaultError.locked }
+        let own = v.clipStart.flatMap { s in v.posterTime.map { abs(s - max(0, min($0 - 2, v.duration - Artwork.clipLength))) > 0.1 } } ?? false
+        try await makeArtwork(id, .random(not: v.posterTime), clipAt: own ? v.clipStart : nil)
+    }
     /// Makes the picture and clip for a video and stores them, encrypted, next to it.
-    public func makeArtwork(_ id: UUID, at: Double? = nil, clipAt: Double? = nil) async throws {
+    public func makeArtwork(_ id: UUID, at: Double? = nil, clipAt: Double? = nil) async throws { try await makeArtwork(id, at.map { .at($0) } ?? .best, clipAt: clipAt) }
+    private func makeArtwork(_ id: UUID, _ choice: Artwork.Choice, clipAt: Double?) async throws {
         guard state == .open, let v = videos.first(where: { $0.id == id }) else { throw VaultError.locked }
         guard !isMoving else { throw VaultError.cancelled }
         guard let dir = directory(v.location), let u = url(v.main, in: v.location) else { throw VaultError.unavailable(name(v.location)) }
@@ -113,10 +142,10 @@ extension Library {
         let made: (Artwork.Result, StoredFile, StoredFile?)
         do {
             made = try await Task.detached(priority: .utility) {
-                let a = try await Artwork.make(v, VaultReader(url: u, file: v.main, ahead: 4), at: at, clipAt: clipAt, gate: g); try g.pass(); let p = try Media.storeData(a.poster, in: dir)
+                let a = try await Artwork.make(v, VaultReader(url: u, file: v.main, ahead: 4), choice, clipAt: clipAt, gate: g); try g.pass(); let p = try Media.storeData(a.poster, in: dir)
                 do { return (a, p, try a.clip.map { try Media.storeData($0, in: dir) }) } catch { try? FileManager.default.removeItem(at: dir.appending(path: p.fileName)); throw error }
             }.value
-        } catch { if case VaultError.media = error, state == .open { try? edit(id) { $0.artFailed = true } }; throw error }
+        } catch { if case VaultError.media = error, state == .open { try? edit(id) { $0.artFailed = true; $0.artFailedBy = Artwork.way } }; throw error }
         func drop(_ f: [StoredFile?]) { for f in f.compactMap({ $0 }) { try? FileManager.default.removeItem(at: dir.appending(path: f.fileName)) } }
         // The video may have moved, been deleted, or been locked away while this ran.
         guard state == .open, !isMoving, let nowV = videos.first(where: { $0.id == id }), nowV.location == v.location else { drop([made.1, made.2]); throw VaultError.cancelled }

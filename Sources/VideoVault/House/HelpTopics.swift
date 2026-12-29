@@ -27,7 +27,8 @@ extension Help {
             .text("The playlists in the sidebar fill themselves. Each star playlist holds exactly that rating. Last Import is the most recent import you started."),
             .text("Click the stars under a video to rate it, and the same star again to clear it. Right-click to add tags, mark it watched, or change its thumbnail. ⌘I shows its details and play history."),
             .text("A video counts as watched after 30 seconds of playing."),
-            .text("VideoVault picks each thumbnail and a silent 10-second clip by itself, on this Mac. Point at a video to see the clip."),
+            .text("VideoVault picks each thumbnail and a silent 10-second clip by itself, on this Mac. Point at a video to see the clip. New videos get theirs within a few minutes, also while VideoVault is locked but a device has the library open."),
+            .text("Don't like one, or is it missing? Right-click the video and choose New Random Thumbnail for a picture from somewhere else in it. That also works on a Mac that plays from this one. On an iPhone, iPad, Apple TV or Apple Vision Pro, press and hold the video."),
         ]),
         HelpTopic(id: "backup", title: "Backup", symbol: "externaldrive.badge.timemachine", blocks: [
             .text("Choose a folder on another drive in Settings › Storage. VideoVault copies new videos there once a day and after imports, still encrypted, and checks each copy. Only what's new is copied."),

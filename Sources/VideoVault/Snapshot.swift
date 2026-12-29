@@ -37,12 +37,13 @@ enum Snapshot {
         if e("VV_NOTOUCH") != nil || e("VV_AGAIN") != nil { PlayFromMac.testOpen(); for _ in 0..<50 where !PlayFromMac.testAsking && !PlayFromMac.isOpen { try? await Task.sleep(for: .milliseconds(100)) }; print("CLIENT asking \(PlayFromMac.testAsking)"); await shot(w, "37-client-asking", out) }
         for _ in 0..<150 { if PlayFromMac.videoCount > 0 { break }; try? await Task.sleep(for: .milliseconds(200)) }
         print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount) serving \(AppModel.shared.host.isServing)"); await window(w, "31-client-library", out); if e("VV_AGAIN") != nil { return }
+        if e("VV_RANDOM") != nil { let t = Date(); print("CLIENT random \(await PlayFromMac.testRandom())", String(format: "%.1f s", -t.timeIntervalSinceNow)); try? await Task.sleep(for: .seconds(1)); await window(w, "38-client-random", out) }
         if let f = e("VV_SEND") {   // videos go the other way first
             let at = Date(); PlayFromMac.send(f.split(separator: ",").map { URL(fileURLWithPath: String($0)) }); try? await Task.sleep(for: .seconds(1)); await window(w, "34-client-sending", out)
             if e("VV_SEND_LOCKED") != nil { AppModel.shared.lock(); await window(w, "35-client-locked-sending", out) }
             for _ in 0..<600 where PlayFromMac.isSending { try? await Task.sleep(for: .milliseconds(100)) }
             print(String(format: "CLIENT sent in %.1f s", -at.timeIntervalSinceNow), PlayFromMac.testSent()); if e("VV_SEND_LOCKED") != nil { return }
-            await window(w, "36-client-sent", out); print("CLIENT videos \(PlayFromMac.videoCount)")
+            await window(w, "36-client-sent", out); for _ in 0..<60 where PlayFromMac.testPictures < PlayFromMac.videoCount { try? await Task.sleep(for: .seconds(1)) }; print("CLIENT videos \(PlayFromMac.videoCount) pictures \(PlayFromMac.testPictures)"); await window(w, "39-client-pictures", out)
         }
         PlayFromMac.testPlay(); try? await Task.sleep(for: .seconds(4)); await window(w, "32-client-player", out); print("CLIENT", PlayFromMac.testLine())
         PlayFromMac.testUnmute(); try? await Task.sleep(for: .seconds(1)); print("CLIENT", PlayFromMac.testLine())
@@ -76,7 +77,9 @@ enum Snapshot {
             if m.host.newPhone != nil { m.host.answerPhone(true); print("SERVE paired iPhone") }
             // A second code for a Mac that an iPhone lets in.
             if ProcessInfo.processInfo.environment["VV_TWO"] != nil, l.state == .open, l.devices.count == 1, m.host.code == nil, m.host.newPhone == nil { try m.host.startPairing(); print("SERVE SECOND \(m.host.typedCode)") }
-            let now = "\(l.state) covered \(!m.isOpen) devices \(l.devices.count) sessions \(m.host.sessions.count) played \(l.videos.map { $0.plays.map { Int($0.seconds) } })"; if now != was { print("SERVE \(now)"); was = now }
+            let now = "\(l.state) covered \(!m.isOpen) devices \(l.devices.count) sessions \(m.host.sessions.count) pictures \(l.videos.count { $0.poster != nil }) played \(l.videos.map { $0.plays.map { Int($0.seconds) } })"; if now != was { print("SERVE \(now)"); was = now }
+            // Locks behind a device that has the library open.
+            if !locked, !m.host.sessions.isEmpty, ProcessInfo.processInfo.environment["VV_COVER"] == "1" { locked = true; m.lock(); print("SERVE locked") }
             // Locks once everything is paired, so the iPhone has to open the library.
             if !locked, l.devices.count == 2, m.host.sessions.isEmpty, ProcessInfo.processInfo.environment["VV_LOCK"] != nil { locked = true; m.lock(); print("SERVE locked") }
             try await Task.sleep(for: .milliseconds(200))

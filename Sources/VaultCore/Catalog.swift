@@ -43,6 +43,9 @@ public struct Video: Codable, Hashable, Identifiable, Sendable {
     public var poster: StoredFile?, clip: StoredFile?, art: ArtKind?, posterTime: Double?, clipStart: Double?
     /// Set when no picture could be made, so the app doesn't try again each time.
     @Added public var artFailed = false
+    /// Which way of making pictures failed, so a better one gets its try.
+    @Added var artFailedBy = 0
+    public var needsArt: Bool { poster == nil && !(artFailed && artFailedBy >= Artwork.way) }
     /// Sound converted ahead of time for devices; the original stays in `main`.
     public var sound: StoredFile?
     @Added public var wantsSound = false

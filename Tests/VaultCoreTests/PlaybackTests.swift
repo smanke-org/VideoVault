@@ -63,6 +63,23 @@ private func probe(_ u: URL, _ stream: String) -> Int {
         let s = Caption.styles("[V4+ Styles]\nFormat: Name, Italic, Alignment\nStyle: Top,-1,8\nPlayResX: 100\nPlayResY: 50"), c = try #require(Caption.parse("0,0,Top,,0,0,0,,a, b{\\i0\\b1}c\\N{\\pos(50,25)}d", start: 0, end: 1, s)); #expect(c.text == "a, bc\nd"); #expect(c.align == 8 && c.runs[0].italic && !c.runs[1].italic && c.runs[1].bold); #expect(c.at == CGPoint(x: 0.5, y: 0.5))
         #expect(Caption.parse("0,0,Top,,0,0,0,,{\\p1}m 0 0 l 1 1", start: 0, end: 1, s) == nil)
     }
+    /// A random picture is from somewhere else, isn't black, and takes the clip along unless that was chosen by hand.
+    @Test func randomPictures() async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.library(["longindex.mp4"]), id = l.videos[0].id; try await l.makeArtwork(id); var seen: [Double] = [l.videos[0].posterTime!]
+        for _ in 0..<4 { let old = l.videos[0]; try await l.makeRandomArtwork(id); let v = l.videos[0]; #expect(v.poster!.id != old.poster!.id && v.clip != nil); #expect(abs(v.posterTime! - old.posterTime!) > 9); #expect(abs(v.clipStart! - (v.posterTime! - 2)) < 0.1); seen.append(v.posterTime!) }
+        #expect(Set(seen.map { Int($0) }).count == 5); try await l.makeArtwork(id, at: l.videos[0].posterTime, clipAt: 77); try await l.makeRandomArtwork(id); #expect(l.videos[0].clipStart == 77)
+        // Mostly black, with something to see in the last fifth.
+        let dark = r.root.appending(path: "dark.mkv"), p = Process(); p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"); p.arguments = ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=24:d=12", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=8", "-filter_complex", "[0][1]concat=n=2", "-g", "240", dark.path]; try p.run(); p.waitUntilExit()
+        let q = ImportQueue(l); await q.add([dark], to: l.locations[0].id); await q.finish(); let d = try #require(l.videos.first { $0.id != id }).id; var bright = 0
+        for _ in 0..<6 { try await l.makeRandomArtwork(d); if l.videos.first(where: { $0.id == d })!.posterTime! >= 12 { bright += 1 } }; #expect(bright >= 5, "\(bright)")
+    }
+    /// A damaged stretch doesn't cost a video its picture, and one that an older version gave up on is tried again.
+    @Test func damagedVideosGetPictures() async throws {
+        let r = try Rig(); defer { r.done() }; let l = try await r.library([]); var b = try Data(contentsOf: fixtures.appending(path: "full.mkv")); let at = b.count / 4, n = b.count / 3; b.replaceSubrange(at..<at + n, with: (0..<n).map { _ in UInt8.random(in: 0...255) })
+        let u = r.root.appending(path: "damaged.mkv"); try b.write(to: u); let q = ImportQueue(l); await q.add([u], to: l.locations[0].id); await q.finish(); let v = try #require(l.videos.first); #expect(v.needsArt)
+        try await l.makeArtwork(v.id); #expect(l.videos[0].poster != nil && !l.videos[0].needsArt)
+        var o = v; o.artFailed = true; #expect(o.needsArt); o.artFailedBy = Artwork.way; #expect(!o.needsArt)
+    }
     @Test func pictureAndClip() async throws {
         let r = try Rig(); defer { r.done() }; let l = try await r.library(["full.mkv"]), id = l.videos[0].id; try await l.makeArtwork(id); let v = l.videos[0]
         let b = try #require(await l.bytes(v.poster!, of: v)), g = try #require(CGImageSourceCreateWithData(b as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }); #expect(g.width == 640 && g.height == 360)

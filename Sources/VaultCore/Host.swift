@@ -24,6 +24,8 @@ import UniformTypeIdentifiers
     @Published public private(set) var newPhone: NewPhone?
     @Published public private(set) var lastPaired: String?
     public var isServing: Bool { !sessions.isEmpty }
+    /// Someone is watching right now, so heavy work can wait.
+    public var isStreaming: Bool { streams.values.contains { -$0.used.timeIntervalSinceNow < 30 } }
     /// Runs just before an iPhone opens a locked library, so the app can keep its own window locked; false when that failed.
     public var willOpen: (Bool) -> Void = { _ in }
     /// False while this Mac's own window is locked: a PIN must not open what the owner has locked.
@@ -274,7 +276,7 @@ import UniformTypeIdentifiers
         case "rate": let b: RateChange = try body(r); try library.rate([b.video], b.rating); return ok
         case "picture":
             let b: PictureChange = try body(r), v = try video(b.video.uuidString); guard b.at.isFinite, b.at >= 0, b.at <= v.duration + 1 else { return nil }
-            do { try await library.makeArtwork(v.id, at: b.clip ? v.posterTime : b.at, clipAt: b.clip ? b.at : v.clipStart) } catch { throw LinkError.refused("The picture couldn't be made. Try again in a moment.") }; return ok
+            do { if b.random == true { try await library.makeRandomArtwork(v.id) } else { try await library.makeArtwork(v.id, at: b.clip ? v.posterTime : b.at, clipAt: b.clip ? b.at : v.clipStart) } } catch { throw LinkError.refused("The picture couldn't be made. Try again in a moment.") }; return ok
         case "send":   // only a device that could open the library by itself may add to it
             guard d.kind == .phone else { return nil }; if p.count == 2, p[1] == "start" { return try json(try await receiving.start(body(r), from: d.id)) }
             guard p.count >= 2, let u = UUID(uuidString: p[1]) else { return nil }; if p.count == 2 { return try json(receiving.look(u, from: d.id)) }

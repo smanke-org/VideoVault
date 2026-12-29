@@ -91,7 +91,7 @@ struct BrowseView: View {
             }
             .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { _ in SearchView() }
         }
-        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
+        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n == "random" { model.randomPicture(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
     }
     @State private var tested = false
 }
@@ -149,15 +149,16 @@ struct Card: View {
             NavigationLink(value: video) {
                 Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary)
                     .overlay { if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
-                    .overlay { if let clip { ClipView(clip: clip) } }
+                    .overlay { if let clip { ClipView(clip: clip) } }.overlay { if model.making.contains(video.id) { ProgressView() } }
                     .overlay(alignment: .bottomTrailing) { Text(Duration.seconds(video.duration).formatted(.time(pattern: video.duration >= 3600 ? .hourMinuteSecond : .minuteSecond))).font(.caption2.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 3).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(10) }
                     .overlay(alignment: .bottomLeading) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 6).frame(maxHeight: .infinity, alignment: .bottom) } } }
                     .clipped().opacity(video.available ? 1 : 0.4)
             }.buttonStyle(.card).focused($focused).onPlayPauseCommand { model.play(video, at: nil) }.accessibilityLabel(video.title)
+                .contextMenu { Button("New Random Thumbnail", systemImage: "photo") { model.randomPicture(video) }.disabled(!video.available) }
             HStack(spacing: 8) { if !video.played { Circle().fill(.tint).frame(width: 12, height: 12).accessibilityLabel("Unwatched") }; Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").foregroundStyle(.yellow) } }.font(.caption).foregroundStyle(focused ? .primary : .secondary)
         }
-        .task(id: video.poster) { picture = model.art.ready(video); if picture == nil { picture = await model.art.picture(video, model) } }
-        .task(id: focused) {
+        .task(id: video.poster) { if let p = await model.art.picture(video, model) { picture = p } }
+        .task(id: [focused ? "1" : "0", video.clip?.uuidString]) {
             clip = nil; guard focused else { return }; model.used()
             guard video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, model.playing == nil, let l = model.link else { return }
             try? await Task.sleep(for: .milliseconds(700)); guard !Task.isCancelled, let d = try? await l.data(model.path("clip/\(video.id)")), !Task.isCancelled else { return }; clip = Clip(d); Debug.log("CLIP \(d.count)")

@@ -139,6 +139,7 @@ struct LibraryView: View {
             }
             Menu("Rating") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in Button(n == 0 ? "None" : String(repeating: "★", count: n)) { model.attempt { try model.library.rate(ids, n) } } } }
             Button("Add Tag…") { model.selection = ids; model.editingTags = true }
+            Button("New Random Thumbnail") { model.remakeArt(ids, random: true) }.disabled(!picked.contains(where: model.library.isAvailable))
             Menu("Thumbnail") {
                 Button("Same as Settings") { model.attempt { try model.library.setArt(ids, nil) } }; Button("Picture Only") { model.attempt { try model.library.setArt(ids, .image) } }; Button("Play Clip When Pointing") { model.attempt { try model.library.setArt(ids, .clip) } }
                 Divider(); Button("Choose Again Automatically") { model.remakeArt(ids) }
@@ -199,7 +200,7 @@ struct VideoCell: View {
             Color.clear.aspectRatio(16 / 9, contentMode: .fit)
                 .background { Rectangle().fill(.quaternary) }
                 .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary) } }
-                .overlay { if let clip { LayerView(layer: clip.layer) } }
+                .overlay { if let clip { LayerView(layer: clip.layer) } }.overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
                 .overlay(alignment: .bottomTrailing) { Text(video.length).font(.caption.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(6) }
                 .overlay(alignment: .bottom) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                 .overlay(alignment: .topTrailing) { if !here { Image(systemName: "externaldrive.badge.xmark").padding(6).background(.black.opacity(0.65), in: .circle).foregroundStyle(.white).padding(6).help("Its storage isn't connected") } }
@@ -209,7 +210,7 @@ struct VideoCell: View {
             Stars(rating: video.rating) { n in model.attempt { try model.library.rate([video.id], n) } }
         }
         .opacity(here ? 1 : 0.5).contentShape(.rect)
-        .task(id: [video.poster?.id.uuidString, here ? "1" : "0"]) { picture = model.art.ready(video); if picture == nil { picture = await model.art.picture(video, model.library) } }
+        .task(id: [video.poster?.id.uuidString, here ? "1" : "0"]) { if video.poster == nil { picture = nil } else if let p = await model.art.picture(video, model.library) { picture = p } }
         .task(id: pointing) {
             clip?.stop(); clip = nil; guard pointing, video.art.map({ $0 == .clip }) ?? settings.playClips, let f = video.clip else { return }
             try? await Task.sleep(for: .milliseconds(350)); guard !Task.isCancelled, let d = await model.library.bytes(f, of: video), !Task.isCancelled else { return }; clip = ClipPlayer(d)

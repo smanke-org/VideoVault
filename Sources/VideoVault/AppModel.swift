@@ -63,7 +63,7 @@ final class AppModel: ObservableObject {
             let limit = AppSettings.shared.autoLockMinutes
             if limit > 0, self.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { self.lock() }
             if PlayFromMac.isPlaying { self.lastUse = Date() } else if limit > 0, PlayFromMac.isOpen, -self.lastUse.timeIntervalSinceNow > Double(limit) * 60 { PlayFromMac.lock() }
-            if self.isCovered, !self.queue.isBusy, !self.host.isServing, self.coveredBeats > 1 { self.isCovered = false; self.queue.clearFinished(); self.library.lock() }
+            if self.isCovered, !self.queue.isBusy, !self.host.isServing, !self.picturing, self.coveredBeats > 1 { self.isCovered = false; self.queue.clearFinished(); self.library.lock() }
             if self.player?.isPlaying == true { self.lastUse = Date(); if beats % 6 == 0 { self.saveHistory() } }
             self.background()
             if beats % 3 == 0 { Task { await self.library.refreshLocations() } }
@@ -116,12 +116,19 @@ final class AppModel: ObservableObject {
 
     // MARK: Pictures and backup, when nothing else is going on
 
-    private var artRunning = false, artTried: Set<UUID> = [], nextBackup = Date.distantPast
+    private var artRunning = false, picturing = false, artTried: Set<UUID> = [], nextBackup = Date.distantPast
     private func background() {
-        guard isOpen, !queue.isBusy, player?.isPlaying != true, !artRunning, library.backupProgress == nil else { return }
-        if let v = library.videos.first(where: { $0.poster == nil && !$0.artFailed && !artTried.contains($0.id) && library.status[$0.location] == .connected }) {
-            artRunning = true; artTried.insert(v.id); Task { try? await library.makeArtwork(v.id); artRunning = false; background() }; return
+        guard library.state == .open, !queue.isBusy, player?.isPlaying != true, !artRunning, library.backupProgress == nil else { return }
+        // Pictures are also made behind the lock: a Mac that serves the library is rarely unlocked itself.
+        if !host.isStreaming, let v = library.videos.first(where: { $0.needsArt && !artTried.contains($0.id) && library.status[$0.location] == .connected }) {
+            artRunning = true; picturing = true
+            Task {
+                var stopped = false; do { try await library.makeArtwork(v.id) } catch { stopped = error as? VaultError == .cancelled }
+                artRunning = false; picturing = false; if !stopped { artTried.insert(v.id); background() }   // one that was stopped gets another try
+            }
+            return
         }
+        guard isOpen else { return }
         if let id = library.nextSound { artRunning = true; Task { do { try await library.makeSound(id) } catch { if error as? VaultError != .cancelled { problem = "The audio couldn't be converted: \(error.localizedDescription)" } }; artRunning = false; background() }; return }
         guard let b = library.backup, library.isBackupConnected, Date() > nextBackup else { return }
         let last = b.last ?? .distantPast; if -last.timeIntervalSinceNow > 86_400 || library.videos.contains(where: { $0.added > last }) { backUp() }
@@ -131,7 +138,12 @@ final class AppModel: ObservableObject {
         Task { do { try await library.backUp() } catch { if error as? VaultError != .cancelled { backupNote = error.localizedDescription }; nextBackup = Date().addingTimeInterval(3600) } }
     }
     func setSound(_ ids: Set<UUID>, _ on: Bool) { attempt { try await self.library.setSound(ids, on); self.background() } }
-    func remakeArt(_ ids: Set<UUID>) { attempt { for id in ids { try await self.library.makeArtwork(id) } } }
+    /// Videos whose picture is being changed.
+    @Published private(set) var making: Set<UUID> = []
+    func remakeArt(_ ids: Set<UUID>, random: Bool = false) {
+        let ids = ids.subtracting(making); guard !ids.isEmpty else { return }; making.formUnion(ids)
+        attempt { defer { self.making.subtract(ids) }; for id in ids { if random { try await self.library.makeRandomArtwork(id) } else { try await self.library.makeArtwork(id) }; self.making.remove(id) } }
+    }
     /// Uses the moment on screen for the picture or the start of the clip.
     func useMoment(clip: Bool) {
         guard let p = player, let v = library.videos.first(where: { $0.id == p.video.id }) else { return }; let t = p.time

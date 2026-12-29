@@ -30,6 +30,12 @@ import SwiftUI
     public static var testAsking: Bool { model.asking != nil }
     public static func testPlay() { if let v = model.library?.videos.first { model.play(v, at: 0) } }
     public static func testLine() -> String { (model.playing?.soundLine() ?? "NOT PLAYING") + String(format: " at %.1f", model.playing?.time ?? 0) }
+    /// Changes the first video's picture and waits for the new one.
+    public static func testRandom() async -> Bool {
+        guard let v = model.library?.videos.first else { return false }; model.randomPicture(v); for _ in 0..<300 where !model.making.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+        return model.library?.videos.first?.poster != v.poster
+    }
+    public static var testPictures: Int { model.library?.videos.count { $0.poster != nil } ?? 0 }
     public static func testUnmute() { model.playing?.unmute() }
     public static var testDone: Bool { model.playing == nil }
     /// `back` is for a Mac that would rather hold a library itself.
@@ -202,7 +208,7 @@ struct ClientCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Color.black.aspectRatio(16 / 9, contentMode: .fit)
                 .overlay { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary) } }
-                .overlay { if let clip { ClipView(clip: clip) } }
+                .overlay { if let clip { ClipView(clip: clip) } }.overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
                 .overlay(alignment: .bottomTrailing) { Text(length).font(.caption.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.6), in: .rect(cornerRadius: 5)).foregroundStyle(.white).padding(6) }
                 .overlay(alignment: .bottom) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * min(1, p / video.duration), height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                 .clipShape(.rect(cornerRadius: 10)).shadow(radius: over ? 8 : 0)
@@ -214,10 +220,11 @@ struct ClientCard: View {
         .contextMenu {
             Button(video.position == nil ? "Play" : "Resume") { model.play(video, at: nil) }.disabled(!video.available); if video.position != nil { Button("Play from the Beginning") { model.play(video, at: 0) }.disabled(!video.available) }
             Menu("Rating") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in Button(n == 0 ? "None" : String(repeating: "★", count: n)) { model.rate(video, n) } } }
+            Button("New Random Thumbnail") { model.randomPicture(video) }.disabled(!video.available)
         }
         .onHover { over = $0 }.task(id: video.poster) { picture = await model.art.picture(video, model) }
-        .task(id: over) {
-            guard over else { clip = nil; return }; try? await Task.sleep(for: .milliseconds(350))
+        .task(id: [over ? "1" : "0", video.clip?.uuidString]) {
+            clip = nil; guard over else { return }; try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, video.clip != nil, video.playsClip ?? model.library?.playClips ?? true, video.available, let l = model.link, let d = try? await l.data(model.path("clip/\(video.id)")), !Task.isCancelled else { return }; clip = Clip(d)
         }
     }

@@ -103,6 +103,13 @@ import Link
     private func connect(_ l: HostLink) async throws { if relay == nil { let r = try Relay(l, prefix: "/s/\(token)/play/"); port = try await r.start(); relay = r } }
     /// iOS drops the way to the Mac while an app is away, so it's made again, and a video goes on from its place, paused.
     func reconnect() { guard let link, !token.isEmpty, relay != nil else { return }; relay?.stop(); relay = nil; Task { do { await link.renew(); try await connect(link); playing?.load(at: playing?.time ?? 0, play: false) } catch { note = error.localizedDescription } } }
+    /// Videos whose picture is being changed.
+    @Published private(set) var making: Set<UUID> = []
+    /// Asks the Mac for a picture from somewhere else in the video.
+    func randomPicture(_ v: RemoteVideo) {
+        used(); guard let link, making.insert(v.id).inserted else { return }
+        Task { defer { making.remove(v.id) }; do { try await link.send(path("picture"), PictureChange(video: v.id, at: v.duration * .random(in: 0.05...0.95), clip: false, random: true)); await refresh(); Debug.log("RANDOM done") } catch { note = error.localizedDescription } }
+    }
     /// Makes the picture on screen the one in the library, or starts the library's clip there. Says how it went.
     func pick(_ v: RemoteVideo, at: Double, clip: Bool) async -> String { guard let link else { return "" }; do { try await link.send(path("picture"), PictureChange(video: v.id, at: at, clip: clip)); await refresh(); return clip ? "The library clip starts here now." : "This is the library picture now." } catch { return error.localizedDescription } }
     /// Kept until the Mac has it, so a dropped connection doesn't lose the place.
@@ -118,7 +125,12 @@ import Link
     func ready(_ v: RemoteVideo) -> UIImage? { v.poster.flatMap { cache.object(forKey: $0 as NSUUID) } }
     func picture(_ v: RemoteVideo, _ m: LibraryModel) async -> UIImage? {
         guard let id = v.poster, let l = m.link else { return nil }; if let i = ready(v) { return i }; let t = turn
-        guard let d = try? await l.data(m.path("poster/\(v.id)")), let i = await UIImage(data: d)?.byPreparingForDisplay(), t == turn else { return nil }
-        cache.setObject(i, forKey: id as NSUUID, cost: Int(i.size.width * i.size.height * i.scale * i.scale) * 4); return i
+        // A drive that has to wake up, or a busy network, gets a few more tries.
+        for wait in [0, 1, 3, 8] {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }; if Task.isCancelled || t != turn { return nil }
+            guard let d = try? await l.data(m.path("poster/\(v.id)")), let i = await UIImage(data: d)?.byPreparingForDisplay() else { continue }
+            guard t == turn else { return nil }; cache.setObject(i, forKey: id as NSUUID, cost: Int(i.size.width * i.size.height * i.scale * i.scale) * 4); return i
+        }
+        return nil
     }
 }

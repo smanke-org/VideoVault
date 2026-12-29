@@ -26,7 +26,7 @@ The iPhone, iPad, Apple TV and Vision Pro apps aren't in the download. They're b
 
 - **Playing:** every imported format, untouched, with multichannel sound, subtitles, chapters and speed. It resumes where you left off.
 - **Organizing:** playlists that fill themselves, star ratings, tags, search and play history.
-- **Thumbnails:** a picture and a silent 10-second clip, chosen on the Mac.
+- **Thumbnails:** a picture and a silent 10-second clip, chosen on the Mac. Right-click a video, or press and hold it, for a new random one.
 - **iPhone and iPad:** browse, search, rate and play from the Mac, opened with Face ID or Touch ID. Locks after a minute away. Nothing is stored on the device.
 - **Slow connections:** starts at a quality the connection can carry, down to 360p, adapts while playing, and picks up again after a dropout. Separate limits for Wi-Fi and for cellular or VPN.
 - **Library pictures:** right-click a playing video on the Mac, hold a finger on it on an iPhone or iPad, or use the picture button on an Apple TV.

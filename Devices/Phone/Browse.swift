@@ -40,7 +40,7 @@ struct BrowseView: View {
         .onChange(of: model.library?.version, initial: true) {
             guard let l = model.library else { return }; if !l.lists.contains(where: { $0.id == chosen }) { chosen = "all" }
             guard let n = Debug.env("VV_PLAY"), !tested, let v = l.videos.first else { return }; tested = true
-            switch n { case "browse": break; case "detail": path.append(v); case "settings": settings = true; case "list": if let x = l.lists.first(where: { $0.id == "all" }) { path.append(x) }; default: model.play(v, at: 0) }
+            switch n { case "browse": break; case "random": model.randomPicture(v); case "detail": path.append(v); case "settings": settings = true; case "list": if let x = l.lists.first(where: { $0.id == "all" }) { path.append(x) }; default: model.play(v, at: 0) }
         }
     }
     @State private var tested = false
@@ -105,7 +105,7 @@ struct Poster: View {
     var body: some View {
         Color.clear.aspectRatio(16 / 9, contentMode: .fit).background(.quaternary)
             .overlay { if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { Image(systemName: "film").font(.title).foregroundStyle(.tertiary) } }.clipped()
-            .task(id: video.poster) { picture = model.art.ready(video); if picture == nil { picture = await model.art.picture(video, model) } }
+            .task(id: video.poster) { if let p = await model.art.picture(video, model) { picture = p } }
     }
 }
 /// The clip, when the video has one that plays; otherwise its picture.
@@ -124,6 +124,7 @@ struct Card: View {
         NavigationLink(value: video) {
             VStack(alignment: .leading, spacing: 6) {
                 Poster(video: video)
+                    .overlay { if model.making.contains(video.id) { ProgressView().padding(10).background(.regularMaterial, in: .circle) } }
                     .overlay(alignment: .bottomTrailing) { Text(clock(video.duration, video.duration)).font(.caption2.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(6) }
                     .overlay(alignment: .bottomLeading) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                     .clipShape(.rect(cornerRadius: 12)).hoverEffect().opacity(video.available ? 1 : 0.4)
@@ -135,6 +136,7 @@ struct Card: View {
             Button(video.position == nil ? "Play" : "Resume", systemImage: "play.fill") { model.play(video, at: nil) }.disabled(!video.available)
             if video.position != nil { Button("Start Over", systemImage: "arrow.counterclockwise") { model.play(video, at: 0) }.disabled(!video.available) }
             Menu("Rating", systemImage: "star") { ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in Toggle(n == 0 ? "None" : String(repeating: "★", count: n), isOn: Binding(get: { video.rating == n }, set: { _ in model.rate(video, n) })) } }
+            Button("New Random Thumbnail", systemImage: "photo.on.rectangle.angled") { model.randomPicture(video) }.disabled(!video.available)
         } preview: { ClipPreview(video: video, model: model) }
     }
 }

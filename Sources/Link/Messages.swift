@@ -81,8 +81,9 @@ public struct RemoteList: Codable, Identifiable, Hashable, Sendable { public var
 public struct RemoteLibrary: Codable, Sendable { public var version: String, playClips: Bool, videos: [RemoteVideo], lists: [RemoteList]
     public init(version: String, playClips: Bool, videos: [RemoteVideo], lists: [RemoteList]) { self.version = version; self.playClips = playClips; self.videos = videos; self.lists = lists } }
 public struct RateChange: Codable, Sendable { public var video: UUID, rating: Int; public init(video: UUID, rating: Int) { self.video = video; self.rating = rating } }
-/// Makes the picture at a moment the one shown in the library, or starts the clip there.
-public struct PictureChange: Codable, Sendable { public var video: UUID, at: Double, clip: Bool; public init(video: UUID, at: Double, clip: Bool) { self.video = video; self.at = at; self.clip = clip } }
+/// Makes the picture at a moment the one shown in the library, or starts the clip there. `random` leaves the moment to
+/// the Mac, which skips black pictures; one from before 0.1.8 uses `at`.
+public struct PictureChange: Codable, Sendable { public var video: UUID, at: Double, clip: Bool, random: Bool?; public init(video: UUID, at: Double, clip: Bool, random: Bool? = nil) { self.video = video; self.at = at; self.clip = clip; self.random = random } }
 public struct PlayReport: Codable, Sendable { public var video: UUID, play: UUID, started: Date, seconds: Double, position: Double
     public init(video: UUID, play: UUID, started: Date, seconds: Double, position: Double) { self.video = video; self.play = play; self.started = started; self.seconds = seconds; self.position = position } }
 public struct RemoteCaption: Codable, Sendable {

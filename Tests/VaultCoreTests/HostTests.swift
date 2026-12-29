@@ -197,6 +197,7 @@ func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); ret
         let r = try HostRig(); try await r.ready(["longindex.mp4"]); let id = r.lib.videos[0].id; try await r.lib.makeArtwork(id); let old = r.lib.videos[0], t = try #require(try await r.letIn().token); func near(_ a: Double?, _ b: Double) -> Bool { abs((a ?? -9) - b) < 0.1 }
         try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 200, clip: false)); var v = r.lib.videos[0]; #expect(v.poster != nil && v.poster?.id != old.poster?.id && near(v.posterTime, 200) && v.clipStart == old.clipStart)
         try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 100, clip: true)); v = r.lib.videos[0]; #expect(near(v.posterTime, 200) && near(v.clipStart, 100))
+        try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 5, clip: false, random: true)); v = r.lib.videos[0]; #expect(!near(v.posterTime, 200) && !near(v.posterTime, 5) && near(v.clipStart, 100))
         #expect(await fails { try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: id, at: 99_000, clip: false)) }); #expect(await fails { try await r.tvLink.send("/s/\(t)/picture", PictureChange(video: UUID(), at: 1, clip: false)) }); await r.done()
     }
     /// The first connections fail while iOS asks about the local network.
