@@ -1,6 +1,6 @@
 name: VideoVaultDevices
 options: {bundleIdPrefix: com.smanke, deploymentTarget: {iOS: "26.0", tvOS: "26.0", visionOS: "26.0"}, createIntermediateGroups: true}
-settings: {base: {SWIFT_VERSION: "5.0", DEVELOPMENT_TEAM: 32CWL275JJ, CODE_SIGN_STYLE: Automatic, MARKETING_VERSION: 1.0.2, CURRENT_PROJECT_VERSION: "1", PRODUCT_NAME: VideoVault, ENABLE_USER_SCRIPT_SANDBOXING: YES}}
+settings: {base: {SWIFT_VERSION: "5.0", DEVELOPMENT_TEAM: 32CWL275JJ, CODE_SIGN_STYLE: Automatic, MARKETING_VERSION: 1.0.3, CURRENT_PROJECT_VERSION: "1", PRODUCT_NAME: VideoVault, ENABLE_USER_SCRIPT_SANDBOXING: YES}}
 targets:
   # The Apple TV app has the iPhone app's identifier: tvOS can only notify an iPhone that has "the same" app.
   VideoVaultTV:
@@ -17,11 +17,11 @@ targets:
     sources: [Phone, Players, Shared, ../Sources/Link]
     settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.smanke.VideoVault.phone, TARGETED_DEVICE_FAMILY: "1,2", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon}}
     entitlements: {path: gen/phone.entitlements, properties: {com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.smanke.VideoVault.phone}}
-    info: {path: gen/phone.plist, properties: {NSApplicationServices: {Advertises: [{NSApplicationServiceIdentifier: videovault-unlock}]}, CFBundleDisplayName: VideoVault, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), UILaunchScreen: {}, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown], NSLocalNetworkUsageDescription: Connects to VideoVault on your Mac., NSCameraUsageDescription: Scans pairing codes., NSFaceIDUsageDescription: Confirms it's you before opening your library or letting a device in., NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}}
+    info: {path: gen/phone.plist, properties: {NSApplicationServices: {Advertises: [{NSApplicationServiceIdentifier: videovault-unlock}]}, CFBundleDisplayName: VideoVault, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), UILaunchScreen: {}, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown], NSLocalNetworkUsageDescription: Connects to VideoVault on your Mac., NSBonjourServices: [_vvlink._tcp, _vvnew._tcp], NSCameraUsageDescription: Scans pairing codes., NSFaceIDUsageDescription: Confirms it's you before opening your library or letting a device in., NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}}
   VideoVaultVision:
     type: application
     platform: visionOS
     sources: [{path: Phone, excludes: [ScanView.swift, PlayerView.swift, Assets.xcassets]}, Vision, Players, Shared, ../Sources/Link]
     settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.smanke.VideoVault.vision, TARGETED_DEVICE_FAMILY: "7", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon}}
     entitlements: {path: gen/vision.entitlements, properties: {com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.smanke.VideoVault.phone}}
-    info: {path: gen/vision.plist, properties: {CFBundleDisplayName: VideoVault, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), NSLocalNetworkUsageDescription: Connects to VideoVault on your Mac., NSBonjourServices: [_vvlink._tcp], NSFaceIDUsageDescription: Confirms it's you before opening your library., NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}}
+    info: {path: gen/vision.plist, properties: {CFBundleDisplayName: VideoVault, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), NSLocalNetworkUsageDescription: Connects to VideoVault on your Mac., NSBonjourServices: [_vvlink._tcp, _vvnew._tcp], NSFaceIDUsageDescription: Confirms it's you before opening your library., NSAppTransportSecurity: {NSAllowsLocalNetworking: true}}}

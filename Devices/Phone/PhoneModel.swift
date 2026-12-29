@@ -31,12 +31,15 @@ import SwiftUI
         // An Apple TV sent its request here: show it and ask for Face ID right away.
         nudges.start { [weak self] id in Debug.log("NUDGED"); self?.wanted = id; Task { try? await Task.sleep(for: .seconds(10)); if self?.wanted == id { self?.wanted = nil } } }
         #endif
+        #if !os(visionOS)
+        lookAround(isPaired)
+        #endif
         poll?.cancel(); poll = Task { while !Task.isCancelled { await check(); try? await Task.sleep(for: .milliseconds(1500)) } }
     }
     /// The app went away. Back within a minute, the library is still open; after that it has to be opened again.
     func pause() {
         #if !os(visionOS)
-        nudges.stop()
+        nudges.stop(); lookAround(false)
         #endif
         wanted = nil; poll?.cancel(); poll = nil; waiting = nil; scan = nil; good = nil; left = Date(); playing?.player.pause() }
     private func check() async {
@@ -45,6 +48,10 @@ import SwiftUI
             let w: Waiting = try await link.call("/waiting"); if waiting == nil || waiting?.asks != w.asks || waiting?.changes != w.changes || waiting?.ephemeral != w.ephemeral { waiting = w }
             if note != nil, tv == nil, !isOpen, asked == false { note = nil }
             if let id = wanted, busy == nil, let a = others.first(where: { $0.id == id || Debug.env("VV_NUDGE") != nil }) { wanted = nil; answer(a, true); return }
+            #if !os(visionOS)
+            lookAround(true)
+            if Debug.env("VV_AUTO") != nil, isOpen || Debug.env("VV_NEAR") != nil { if let d = meeting { add(d, true) } else if let e = found.first { meet(e) } }
+            #endif
             // Opening the app is asking to see the library, unless an Apple TV or a Mac is waiting for an answer.
             if !isOpen, !asked, others.isEmpty, changes.isEmpty, wanted == nil, busy == nil, Debug.env("VV_AUTO") == nil { open() }
         } catch { if !Task.isCancelled, !isOpen { waiting = nil; note = error.localizedDescription } }
@@ -91,6 +98,53 @@ import SwiftUI
         let p = try await PhoneLink.pair(c, me: me, name: UIDevice.current.name, keys: k); Store.paired = p; link = p.link(me); isPaired = true; good = nil; Debug.log("PAIRED")
     }
     @Published var check: String?
+    #if os(visionOS)
+    /// The number a paired iPhone or iPad should show too, while it's adding this device.
+    @Published var number: String?
+    /// The person said it matches; then only the other one's yes is missing.
+    @Published var matches = false
+    private var told: Paired?, near: NearDoor?
+    func beFound() async {
+        while me == nil { if Task.isCancelled { return }; try? await Task.sleep(for: .milliseconds(100)) }
+        guard let me, !isPaired, busy == nil else { return }
+        do {
+            try await FaceKeysCheck.available(); if Task.isCancelled { return }; if !made { try FaceKeys.make(); made = true }
+            let d = try NearDoor(name: UIDevice.current.name, me: me, keys: FaceKeys()); near = d; defer { d.stop(); near = nil; number = nil; matches = false; told = nil }
+            guard let p = await d.start() else { if !Task.isCancelled { note = "This device can't be found. Turn on Local Network in Settings › Apps › VideoVault, or type a code." }; return }; Debug.log("NEAR \(p)")
+            await withTaskCancellationHandler {
+                for await e in d.events { if Task.isCancelled || isPaired { return }
+                    switch e {
+                    case .number(let n): number = n; matches = Debug.env("VV_AUTO") != nil; told = nil; note = nil; Debug.log("NUMBER \(n)")
+                    case .gone: number = nil; matches = false; told = nil
+                    case .told(let m): told = m; finish()
+                    }
+                }
+            } onCancel: { d.stop() }
+        } catch { if !Task.isCancelled { note = error.localizedDescription } }
+    }
+    func answerNumber(_ yes: Bool) { if yes { matches = true; finish() } else { number = nil; matches = false; told = nil; near?.refuse() } }
+    private func finish() { guard matches, let p = told, let me, !isPaired else { return }; Store.paired = p; link = p.link(me); note = nil; isPaired = true; near?.stop(); Debug.log("PAIRED near") }
+    #else
+    /// A new Apple Vision Pro nearby that shows its pairing screen, and the one being added.
+    @Published var found: [NWEndpoint] = []
+    @Published var meeting: NearDevice?
+    private var look: NWBrowser?, passed: Set<NWEndpoint> = []
+    private func lookAround(_ on: Bool) {
+        if !on { look?.cancel(); look = nil; found = []; meeting?.leave(); meeting = nil; return }; guard look == nil else { return }
+        let b = NWBrowser(for: .bonjour(type: NearDoor.type, domain: nil), using: .tcp); look = b
+        b.browseResultsChangedHandler = { [weak self] r, _ in let e = r.map(\.endpoint); MainActor.assumeIsolated { guard let self else { return }; self.found = e.filter { !self.passed.contains($0) }; if !e.isEmpty { Debug.log("FOUND \(e.count)") } } }
+        b.stateUpdateHandler = { [weak self] s in if case .failed = s { MainActor.assumeIsolated { self?.look = nil; self?.found = [] } } }; b.start(queue: .main)
+    }
+    func meet(_ e: NWEndpoint) { run("Connecting…") { [self] in meeting = try await NearDevice.meet(e); Debug.log("NUMBER \(meeting?.number ?? "")") } }
+    func pass(_ e: NWEndpoint) { passed.insert(e); found.removeAll { $0 == e } }
+    func add(_ d: NearDevice, _ yes: Bool) {
+        guard yes else { d.leave(); meeting = nil; return }
+        run("Adding…") { [self] in
+            guard let link else { return }; try await PhoneLink.add(d.code, link, keys: FaceKeys.confirmed("Add \(d.code.name)")); let told = await d.tell(link); meeting = nil
+            if told { good = "\(d.code.name) is paired."; Debug.log("ADDED near") } else { note = "The Mac has added \(d.code.name), but it stopped listening. Keep VideoVault open on it and add it again." }
+        }
+    }
+    #endif
     /// This new device's own code, for a paired iPhone or iPad to scan.
     @Published var code: TVCode?
     private var made = false

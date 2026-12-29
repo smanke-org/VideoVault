@@ -15,9 +15,15 @@ import SwiftUI
     }
 }
 
-/// Apple TVs that want in. Shown on top of whatever is open.
+/// Apple TVs that want in, and new devices. Shown on top of whatever is open.
 struct Requests: View {
     @EnvironmentObject var model: PhoneModel
+    #if os(visionOS)
+    private var isEmpty: Bool { model.others.isEmpty && model.changes.isEmpty }
+    #else
+    private var isEmpty: Bool { model.others.isEmpty && model.changes.isEmpty && !(model.isOpen && (model.meeting != nil || !model.found.isEmpty)) }
+    @ViewBuilder private var news: some View { if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange) } }
+    #endif
     var body: some View {
         VStack(spacing: 10) { ForEach(model.others) { a in
             VStack(alignment: .leading, spacing: 12) {
@@ -31,7 +37,22 @@ struct Requests: View {
                 if let n = c.check { Text(n).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit()).frame(maxWidth: .infinity); Text("Only confirm if the new device shows this number.").font(.footnote).foregroundStyle(.secondary) }
                 HStack { Button { model.answer(c, false) } label: { Text("Refuse").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.answer(c, true) } label: { Label(c.add ? "Add" : "Remove", systemImage: Biometry.symbol).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
             }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
-        } }.padding(.horizontal, 16).padding(.top, model.others.isEmpty && model.changes.isEmpty ? 0 : 8)
+        }
+        #if !os(visionOS)
+        if model.isOpen, let d = model.meeting {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Add “\(d.code.name)”?", systemImage: "visionpro").font(.headline); Text(d.number).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit()).frame(maxWidth: .infinity)
+                Text("Only add it if it shows this same number. It will be able to open your library, play from it, and add or remove devices.").font(.footnote).foregroundStyle(.secondary); news
+                HStack { Button { model.add(d, false) } label: { Text("Cancel").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.add(d, true) } label: { Label("Add", systemImage: Biometry.symbol).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
+            }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
+        } else if model.isOpen, let e = model.found.first {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Apple Vision Pro", systemImage: "visionpro").font(.headline); Text("wants to join your library.").foregroundStyle(.secondary); news
+                HStack { Button { model.pass(e) } label: { Text("Not Now").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.meet(e) } label: { Text("Continue").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
+            }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
+        }
+        #endif
+        }.padding(.horizontal, 16).padding(.top, isEmpty ? 0 : 8)
     }
 }
 
@@ -48,6 +69,7 @@ struct PairView: View {
                 }
                 #endif
                 #if os(visionOS)
+                Joining()
                 TypeCode()
                 #else
                 Section { Button { model.scan = .mac } label: { Label("Scan a Code Instead", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("First device, or no iPhone or iPad at hand?") } footer: { Text("On the Mac that holds the library, open VideoVault, then Settings › Devices, and click Pair a Device. Or use a device that's already paired: choose Devices › Add a Device there. Both have to be on the same network.") }
@@ -55,8 +77,10 @@ struct PairView: View {
             }
             .navigationTitle(appTitle)
             #if !os(visionOS)
-            .task(id: model.busy == nil && phase != .background) { await model.offer() }
+            .task(id: model.busy == nil && phase != .background) { if model.busy == nil, phase != .background { await model.offer() } }
             .sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
+            #else
+            .task(id: model.busy == nil && phase != .background) { if model.busy == nil, phase != .background { await model.beFound() } }
             #endif
         }
     }
@@ -109,7 +133,7 @@ struct SettingsView: View {
                     else { Label("Devices", systemImage: "laptopcomputer.and.iphone").foregroundStyle(.secondary) }
                 } footer: { Text(model.isOpen ? "Add or remove the devices that play from your library." : "Open the library to add or remove devices.") }
                 #if !os(visionOS)
-                Section { Button { model.scan = .tv } label: { Label("Scan a New Device", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the new iPhone, iPad, Mac or Apple TV and scan the code it shows. For an Apple Vision Pro, use Devices › Add a Device instead and type the code there. The library on the Mac has to be unlocked.") }
+                Section { Button { model.scan = .tv } label: { Label("Scan a New Device", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the new iPhone, iPad, Mac or Apple TV and scan the code it shows. An Apple Vision Pro shows no code: open VideoVault on it, and this \(Biometry.device) offers to add it. The library on the Mac has to be unlocked.") }
                 #endif
                 Section { limit("On Wi-Fi", $near); limit(Biometry.away, $away) } header: { Text("Automatic Quality") } footer: { Text("Automatic follows your connection, up to the size you choose here. 1080p can use about 4 GB an hour, 720p 2 GB and 480p 1 GB. You can pick any quality while a video plays.") }
                 Section { Toggle("Hide After Unlocking", isOn: $again) } header: { Text("Thumbnails and Titles") } footer: { Text(again ? "Thumbnails and titles are hidden each time you open the library. Tap the eye to show them." : "Thumbnails and titles stay the way you left them, also after you open the library again. Tap the eye to show or hide them.") }

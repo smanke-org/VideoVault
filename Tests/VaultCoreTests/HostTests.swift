@@ -1,7 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
-import Link
+@testable import Link
 import Network
 import Testing
 @testable import VaultCore
@@ -224,6 +224,28 @@ func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); ret
         // An unused code gives way to another, and a cancelled one lets go.
         let me = try LinkIdentity(.init()), (codes, k) = AsyncStream<TVCode>.makeStream(), t = Task { await TVLink.join(name: "Old", me: me, keys: SoftKeys(), local: true, life: 0.3) { k.yield($0) } }
         var it = codes.makeAsyncIterator(); let a = await it.next(), b = await it.next(); #expect(a?.secret != b?.secret && a?.id == b?.id); t.cancel(); #expect(await t.value == nil); await r.done()
+    }
+    /// An Apple Vision Pro is added without a code: both sides show one number, and nobody in between can make them match.
+    @Test func nearbyDevicesCompareANumber() async throws {
+        let r = try HostRig(); try await r.ready(); let me = try LinkIdentity(.init()), keys = SoftKeys(), door = try NearDoor(name: "Apple Vision Pro", me: me, keys: keys, announced: false), port = try #require(await door.start()), at = NWEndpoint.hostPort(host: "127.0.0.1", port: .init(rawValue: port)!); var it = door.events.makeAsyncIterator()
+        let a = try await NearDevice.meet(at), first = await it.next(); #expect(first == .number(a.number)); #expect(a.code.id == me.id && a.code.approve == keys.approve && a.code.unlock == keys.unlock)
+        #expect(await fails { _ = try await NearDevice.meet(at) })   // one at a time
+        a.leave(); #expect(await it.next() == .gone); try await Task.sleep(for: .milliseconds(200))
+        let b = try await NearDevice.meet(at); #expect(await it.next() == .number(b.number)); #expect(b.code.secret != a.code.secret && b.number != a.number)
+        #expect(!r.lib.devices.contains { $0.id == me.id }); try await PhoneLink.add(b.code, r.phoneLink, keys: r.keys); async let told = b.tell(r.phoneLink)
+        guard case .told(let p)? = await it.next() else { Issue.record("not told"); return }; #expect(await told); #expect(try await !PhoneLink.open(r.local(p).link(me)) { keys }.isEmpty); door.stop(); await r.done()
+    }
+    /// Someone between the two passes everything on but the keys: the numbers differ. A changed offer or key is refused outright.
+    @Test func nearbyPairingNoticesSomeoneInBetween() async throws {
+        let me = try LinkIdentity(.init()), door = try NearDoor(name: "A", me: me, keys: SoftKeys(), announced: false), other = try NearDoor(name: "A", me: LinkIdentity(.init()), keys: SoftKeys(), announced: false)
+        let p1 = try #require(await door.start()), p2 = try #require(await other.start()); func at(_ p: UInt16) -> NWEndpoint { .hostPort(host: "127.0.0.1", port: .init(rawValue: p)!) }
+        var e1 = door.events.makeAsyncIterator(); let toNew = try await NearDevice.meet(at(p1)), toOld = try await NearDevice.meet(at(p2)); #expect(await e1.next() == .number(toNew.number)); #expect(toNew.number != toOld.number)
+        let k = P256.KeyAgreement.PrivateKey(), late = P256.KeyAgreement.PrivateKey().publicKey.x963Representation, x = SoftKeys(), o = NearOffer(name: "A", id: me.id, approve: x.approve, unlock: x.unlock, promise: NearProof.promise(k.publicKey.x963Representation, name: "A", id: me.id, approve: x.approve, unlock: x.unlock))
+        #expect(!LinkProof.matches(o.promise, NearProof.promise(late, name: "A", id: me.id, approve: x.approve, unlock: x.unlock)))   // a key picked after seeing the other's
+        for bad in [Data([0, 0]), Data([255, 255]), Data([0, 3, 1, 2, 3])] {   // nonsense lets go of the door again
+            toNew.leave(); try await Task.sleep(for: .milliseconds(300)); let c = NWConnection(to: at(p1), using: .tcp); c.start(queue: .global()); c.send(content: bad, completion: .idempotent); try await Task.sleep(for: .milliseconds(300)); c.cancel()
+        }
+        try await Task.sleep(for: .milliseconds(300)); let again = try await NearDevice.meet(at(p1)); again.leave(); door.stop(); other.stop()
     }
     /// A TV is told about a PIN only when one is set and would work.
     @Test func pinIsOfferedOnlyWhenSet() async throws {
