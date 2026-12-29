@@ -51,6 +51,8 @@ public enum PhoneLink {
         try await answer(a, allow: true, w, l, keys: k); let r: UnlockResult = try await l.call("/unlock/result/\(t.id)")
         guard let x = r.token else { throw LinkError.refused("The Mac didn't open the library. Try again.") }; return x
     }
+    /// Tells the Mac about the key that may add devices after the passcode. `keys` have to be the ones behind Face ID.
+    public static func letAdd(_ key: Data, _ l: HostLink, me: LinkIdentity, keys: PhoneKeys) async throws { try await l.send("/adder", AdderKey(key: key, signature: keys.sign(LinkProof.adder(host: l.host, device: me.id, key: key)))) }
     public static func add(_ tv: TVCode, _ l: HostLink, keys: PhoneKeys) async throws { try await l.send("/pair/tv", TVPairing(code: tv, signature: keys.sign(LinkProof.adding(host: l.host, tv: tv)))) }
     /// Says yes or no to adding or removing a device.
     public static func answer(_ c: DeviceChange, allow: Bool, _ l: HostLink, keys: PhoneKeys) async throws { try await l.send("/change", ChangeAnswer(id: c.id, allow: allow, signature: keys.sign(LinkProof.change(host: l.host, c, allow: allow)))) }

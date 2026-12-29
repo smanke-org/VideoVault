@@ -48,6 +48,8 @@ public struct Hello: Codable, Sendable { public var state: String, hosts: [Strin
 public struct PhonePairing: Codable { public var name: String, approve: Data, unlock: Data, proof: Data, tv: Bool?
     public init(name: String, approve: Data, unlock: Data, proof: Data, tv: Bool? = nil) { self.name = name; self.approve = approve; self.unlock = unlock; self.proof = proof; self.tv = tv } }
 public struct TVPairing: Codable { public var code: TVCode, signature: Data; public init(code: TVCode, signature: Data) { self.code = code; self.signature = signature } }
+/// A second key of an iPhone or iPad that also works after its passcode. It can add devices and nothing else. The key behind Face ID vouches for it.
+public struct AdderKey: Codable { public var key: Data, signature: Data; public init(key: Data, signature: Data) { self.key = key; self.signature = signature } }
 public struct TVClaim: Codable { public var proof: Data, port: UInt16, hosts: [String]; public init(proof: Data, port: UInt16, hosts: [String]) { self.proof = proof; self.port = port; self.hosts = hosts } }
 /// `pin` says whether a PIN would work now, so a TV offers one only then.
 public struct UnlockTicket: Codable, Sendable { public var id: UUID, pin: Bool?; public init(id: UUID, pin: Bool? = nil) { self.id = id; self.pin = pin } }
@@ -82,6 +84,7 @@ public struct NewKeys: Codable { public var approve: Data, unlock: Data; public 
 public struct PINEntry: Codable { public var pin: String; public init(pin: String) { self.pin = pin } }
 
 public enum LinkProof {
+    public static func adder(host: Data, device: Data, key: Data) -> Data { Data("videovault-adder|\(host.base64EncodedString())|\(device.base64EncodedString())|\(key.base64EncodedString())".utf8) }
     /// What a protected key signs to add or remove a device. It names the device, so the yes counts for no other.
     public static func change(host: Data, _ c: DeviceChange, allow: Bool) -> Data { Data("videovault-change|\(host.base64EncodedString())|\(c.by.base64EncodedString())|\(c.id.uuidString)|\(c.add ? "add" : "remove")|\(c.device.base64EncodedString())|\(allow)".utf8) }
     static func mac(_ secret: Data, _ label: String, _ parts: [Data]) -> Data { Data(HMAC<SHA256>.authenticationCode(for: parts.reduce(Data(label.utf8)) { $0 + withUnsafeBytes(of: UInt32(clamping: $1.count).bigEndian) { Data($0) } + $1 }, using: SymmetricKey(data: secret))) }

@@ -95,7 +95,7 @@ struct BrowseView: View {
                     }
                 } else { VStack(spacing: 30) { ProgressView(); if let n = model.note { Text(n).foregroundStyle(.secondary) } } }
             }
-            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { if $0 == "settings" { SettingsView() } else if $0 == "devices" { let d = DeviceDesk(model) { _ in nil }; DevicesView(desk: d, confirms: nil).task { await d.test() } } else { SearchView() } }
+            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { if $0 == "settings" { SettingsView() } else if $0 == "devices" { let d = DeviceDesk(model) { _, _ in nil }; DevicesView(desk: d, confirms: nil).task { await d.test() } } else { SearchView() } }
         }
         .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n == "devices" || n == "invite" { path.append("devices") } else if n == "settings" { path.append("settings") } else if n == "random" { model.randomPicture(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
     }

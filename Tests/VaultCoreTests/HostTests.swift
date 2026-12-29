@@ -247,6 +247,19 @@ func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); ret
         }
         try await Task.sleep(for: .milliseconds(300)); let again = try await NearDevice.meet(at(p1)); again.leave(); door.stop(); other.stop()
     }
+    /// The key that works after an iPhone's passcode adds devices, and nothing else.
+    @Test func passcodeKeyOnlyAdds() async throws {
+        struct Adder: PhoneKeys { let s: SoftKeys; var approve: Data { s.approve }; var unlock: Data { Data() }; func sign(_ d: Data) throws -> Data { try s.sign(d) }; func secret(with e: Data) throws -> SharedSecret { try s.secret(with: e) } }
+        let r = try HostRig(); try await r.ready(); let k = Adder(s: SoftKeys()), l = r.phoneLink!, me = try #require(r.lib.devices.first { $0.kind == .phone }?.id), new = TVCode(name: "Den", id: randomBytes(32), secret: randomBytes(16))
+        func letAdd(_ by: PhoneKeys, _ device: Data) async throws { try await l.send("/adder", AdderKey(key: k.approve, signature: by.sign(LinkProof.adder(host: l.host, device: device, key: k.approve)))) }
+        #expect(await fails { try await PhoneLink.add(new, l, keys: k) }); #expect(await fails { try await letAdd(k, me) }); #expect(await fails { try await letAdd(r.keys, randomBytes(32)) })   // it can't vouch for itself
+        try await letAdd(r.keys, me); try await PhoneLink.add(new, l, keys: k); #expect(r.lib.devices.contains { $0.id == new.id })
+        #expect(await fails { _ = try await PhoneLink.open(l) { k } })   // doesn't open the library
+        let t: UnlockTicket = try await r.tvLink.call("/unlock/ask"), w: Waiting = try await l.call("/waiting"), a = try #require(w.asks.first { $0.id == t.id }); #expect(await fails { try await PhoneLink.answer(a, allow: true, w, l, keys: k) })   // lets nobody in
+        let s = try await PhoneLink.open(l) { r.keys }, c: DeviceChange = try await l.call("/s/\(s)/change/ask", ChangeRequest(device: new.id, add: false, elsewhere: false)); #expect(await fails { try await PhoneLink.answer(c, allow: true, l, keys: k) }); #expect(r.lib.devices.contains { $0.id == new.id })   // removes nothing
+        try await PhoneLink.answer(c, allow: true, l, keys: r.keys); #expect(!r.lib.devices.contains { $0.id == new.id })
+        try r.lib.setKeys(me, approve: r.keys.approve, unlock: r.keys.unlock); #expect(await fails { try await PhoneLink.add(new, l, keys: k) }); await r.done()   // new keys, and it has to be vouched for again
+    }
     /// A TV is told about a PIN only when one is set and would work.
     @Test func pinIsOfferedOnlyWhenSet() async throws {
         let r = try HostRig(); try await r.ready(); func offered() async throws -> Bool? { try await (r.tvLink.call("/unlock/ask") as UnlockTicket).pin }

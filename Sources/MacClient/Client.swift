@@ -179,7 +179,7 @@ private struct PairPage: View {
 }
 private struct ClientDevices: View {
     @StateObject private var desk: DeviceDesk
-    init(model: ClientModel) { _desk = StateObject(wrappedValue: DeviceDesk(model) { try await ClientModel.confirm($0) }) }
+    init(model: ClientModel) { _desk = StateObject(wrappedValue: DeviceDesk(model) { why, _ in try await ClientModel.confirm(why) }) }
     var body: some View { DevicesView(desk: desk, confirms: TouchKeys.opens(.touch) ? "Touch ID" : TouchKeys.opens(.watch) ? "your Apple Watch or iPhone" : nil).task { await desk.test() } }
 }
 private struct ClosedPage: View {

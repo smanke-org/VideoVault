@@ -18,7 +18,7 @@ enum Store {
     }
     /// The Apple TV app used to have an identifier of its own. What it kept is still readable, and is saved again under the new one.
     static func bringOver() { guard !UserDefaults.standard.bool(forKey: "broughtOver") else { return }; for n in ["identity", "paired"] { if let d = data(n) { set(n, d) } }; UserDefaults.standard.set(true, forKey: "broughtOver") }
-    static func reset() { for n in ["paired", "identity", "approve", "unlock"] { set(n, nil) } }
+    static func reset() { for n in ["paired", "identity", "approve", "unlock", "add", "addFor"] { set(n, nil) } }
 }
 enum Debug {
     #if DEBUG

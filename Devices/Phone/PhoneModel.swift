@@ -53,6 +53,9 @@ import SwiftUI
             if Debug.env("VV_AUTO") != nil, isOpen || Debug.env("VV_NEAR") != nil { if let d = meeting { add(d, true) } else if let e = found.first { meet(e) } }
             #endif
             // Opening the app is asking to see the library, unless an Apple TV or a Mac is waiting for an answer.
+            #if !os(visionOS)
+            if !found.isEmpty || meeting != nil { return }
+            #endif
             if !isOpen, !asked, others.isEmpty, changes.isEmpty, wanted == nil, busy == nil, Debug.env("VV_AUTO") == nil { open() }
         } catch { if !Task.isCancelled, !isOpen { waiting = nil; note = error.localizedDescription } }
         #if DEBUG
@@ -67,14 +70,14 @@ import SwiftUI
     func answer(_ c: DeviceChange, _ yes: Bool) {
         asked = true
         run(yes ? "Confirming…" : "Refusing…") { [self] in
-            guard let link else { return }; try await PhoneLink.answer(c, allow: yes, link, keys: FaceKeys.confirmed(yes ? "\(c.add ? "Add" : "Remove") \(c.name)" : "Refuse \(c.byName)"))
+            guard let link else { return }; try await PhoneLink.answer(c, allow: yes, link, keys: yes && c.add ? Adding.confirmed("Add \(c.name)") : FaceKeys.confirmed(yes ? "Remove \(c.name)" : "Refuse \(c.byName)"))
             waiting?.changes = nil; good = yes ? "\(c.name) is \(c.add ? "paired" : "removed")." : "\(c.byName) was refused."; Debug.log(yes ? "CONFIRMED" : "REFUSED")
         }
     }
 
     // MARK: Opening the library
 
-    func open() { asked = true; run("Opening…") { [self] in guard let link else { return }; let t = try await PhoneLink.open(link) { try await FaceKeys.confirmed("Open your library") }; enter(t); isOpen = true } }
+    func open() { asked = true; run("Opening…") { [self] in guard let link else { return }; var used: FaceKeys?; let t = try await PhoneLink.open(link) { let k = try await FaceKeys.confirmed("Open your library"); used = k; return k }; enter(t); isOpen = true; if let me, let used { await Adding.register(link, me, used) } } }
     func lock() { asked = true; closed(nil) }
     override func closed(_ why: String?) { super.closed(why); isOpen = false }
 
@@ -135,12 +138,12 @@ import SwiftUI
         b.browseResultsChangedHandler = { [weak self] r, _ in let e = r.map(\.endpoint); MainActor.assumeIsolated { guard let self else { return }; self.found = e.filter { !self.passed.contains($0) }; if !e.isEmpty { Debug.log("FOUND \(e.count)") } } }
         b.stateUpdateHandler = { [weak self] s in if case .failed = s { MainActor.assumeIsolated { self?.look = nil; self?.found = [] } } }; b.start(queue: .main)
     }
-    func meet(_ e: NWEndpoint) { run("Connecting…") { [self] in meeting = try await NearDevice.meet(e); Debug.log("NUMBER \(meeting?.number ?? "")") } }
+    func meet(_ e: NWEndpoint) { asked = true; run("Connecting…") { [self] in meeting = try await NearDevice.meet(e); Debug.log("NUMBER \(meeting?.number ?? "")") } }
     func pass(_ e: NWEndpoint) { passed.insert(e); found.removeAll { $0 == e } }
     func add(_ d: NearDevice, _ yes: Bool) {
         guard yes else { d.leave(); meeting = nil; return }
         run("Adding…") { [self] in
-            guard let link else { return }; try await PhoneLink.add(d.code, link, keys: FaceKeys.confirmed("Add \(d.code.name)")); let told = await d.tell(link); meeting = nil
+            guard let link else { return }; try await PhoneLink.add(d.code, link, keys: Adding.confirmed("Add \(d.code.name)")); let told = await d.tell(link); meeting = nil
             if told { good = "\(d.code.name) is paired."; Debug.log("ADDED near") } else { note = "The Mac has added \(d.code.name), but it stopped listening. Keep VideoVault open on it and add it again." }
         }
     }
@@ -159,7 +162,7 @@ import SwiftUI
             Store.paired = p; link = p.link(me); note = nil; isPaired = true; Debug.log("PAIRED scanned")
         } catch { code = nil; if !Task.isCancelled { note = error.localizedDescription } }
     }
-    func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: FaceKeys.confirmed("Add \(c.name)")); let told = await TVLink.tell(c, link); good = told ? c.isTV ? "\(c.name) is paired. It asks to be let in next." : "\(c.name) is paired." : "The Mac has added \(c.name). If it still shows its code after a minute, scan it again, with both on the same network."; Debug.log("ADDED told \(told)") } }
+    func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: Adding.confirmed("Add \(c.name)")); let told = await TVLink.tell(c, link); good = told ? c.isTV ? "\(c.name) is paired. It asks to be let in next." : "\(c.name) is paired." : "The Mac has added \(c.name). If it still shows its code after a minute, scan it again, with both on the same network."; Debug.log("ADDED told \(told)") } }
     func answer(_ a: Waiting.Ask, _ yes: Bool) {
         asked = true   // it was opened for the TV, so it doesn't go on to ask for itself
         run(yes ? "Unlocking…" : "Refusing…") { [self] in

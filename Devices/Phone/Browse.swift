@@ -45,7 +45,7 @@ struct BrowseView: View {
         .safeAreaInset(edge: .top, spacing: 0) { Requests() }
         .sheet(isPresented: $settings) { SettingsView() }
         #if DEBUG
-        .sheet(isPresented: $managing) { NavigationStack { let d = DeviceDesk(model) { try await FaceKeys.confirmed($0) }; DevicesView(desk: d, confirms: Biometry.name).navigationTitle("Devices").task { await d.test() } } }
+        .sheet(isPresented: $managing) { NavigationStack { let d = DeviceDesk(model) { try await $1 ? Adding.confirmed($0) : FaceKeys.confirmed($0) }; DevicesView(desk: d, confirms: Biometry.name).navigationTitle("Devices").task { await d.test() } } }
         #endif
         .onChange(of: model.library?.version, initial: true) {
             guard let l = model.library else { return }; if !l.lists.contains(where: { $0.id == chosen }) { chosen = "all" }

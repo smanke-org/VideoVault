@@ -8,6 +8,8 @@ public struct Device: Codable, Hashable, Identifiable, Sendable {
     public var id: Data, name: String, kind: Kind, added = Date()
     /// An iPhone's two protected keys. One signs approvals, the other opens its copy of the library key. Both need Face ID.
     var approve: Data?, unlock: Data?
+    /// An iPhone's or iPad's key that also works after its passcode, only for adding devices.
+    var adds: Data?
     /// Wrong PINs since this Apple TV was last let in.
     @Added var wrongPINs = 0
     /// Its symbol, kept from before it was renamed. Until then the name it came with tells.
@@ -74,7 +76,8 @@ extension Library {
     }
     func addDevice(_ d: Device) throws { try change { c in c.devices.removeAll { $0.id == d.id }; c.devices.append(d) }; writeDeviceFile() }
     /// The old keys stop working with this: the list and its copies of the library key are written again.
-    func setKeys(_ id: Data, approve: Data, unlock: Data) throws { try change { c in if let i = c.devices.firstIndex(where: { $0.id == id && $0.kind == .phone }) { c.devices[i].approve = approve; c.devices[i].unlock = unlock } }; writeDeviceFile() }
+    func setAdder(_ id: Data, _ key: Data) throws { try change { c in if let i = c.devices.firstIndex(where: { $0.id == id && $0.kind == .phone }) { c.devices[i].adds = key } } }
+    func setKeys(_ id: Data, approve: Data, unlock: Data) throws { try change { c in if let i = c.devices.firstIndex(where: { $0.id == id && $0.kind == .phone }) { c.devices[i].approve = approve; c.devices[i].unlock = unlock; c.devices[i].adds = nil } }; writeDeviceFile() }
     func countPIN(_ id: Data, _ n: Int) throws { guard devices.first(where: { $0.id == id })?.wrongPINs != n else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].wrongPINs = n } } }
     public func renameDevice(_ id: Data, to n: String) throws { let t = RemoteHost.tidyName(n, ""); guard !t.isEmpty else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].form = c.devices[i].symbol; c.devices[i].name = t } }; writeDeviceFile() }
     /// An iPhone could open its own copy of the key, so the key changes with it. An Apple TV never had one.

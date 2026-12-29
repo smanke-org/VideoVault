@@ -181,9 +181,16 @@ import UniformTypeIdentifiers
         changes = changes.filter { $0.value.it.by != d.id }
         let c = DeviceChange(id: UUID(), device: r.device, add: r.add, name: name, check: check, by: d.id, byName: d.name); changes[c.id] = Change(it: c, elsewhere: r.elsewhere); return c
     }
+    private static func signed(_ key: Data?, _ signature: Data, _ what: Data) -> Bool { guard let key, let k = try? P256.Signing.PublicKey(x963Representation: key), let s = try? P256.Signing.ECDSASignature(derRepresentation: signature) else { return false }; return k.isValidSignature(s, for: what) }
+    /// Adding a device takes the key behind Face ID, or on an iPhone or iPad the one that also works after the passcode. Nothing else accepts that one.
+    private static func mayAdd(_ d: Device, _ signature: Data, _ what: Data) -> Bool { signed(d.approve, signature, what) || signed(d.adds, signature, what) }
+    private func adder(_ d: Device, _ b: AdderKey) throws {
+        guard library.state == .open, let me, ["iphone", "ipad"].contains(d.symbol), b.key.count == 65, b.key != d.approve, (try? P256.Signing.PublicKey(x963Representation: b.key)) != nil, Self.signed(d.approve, b.signature, LinkProof.adder(host: me.id, device: d.id, key: b.key)) else { throw LinkError.refused("The Mac didn't accept that key.") }
+        if d.adds != b.key { try library.setAdder(d.id, b.key) }
+    }
     private func answer(_ d: Device, _ a: ChangeAnswer) async throws {
         guard library.state == .open, let me, let c = changes[a.id], c.allowed == nil else { throw LinkError.refused("That request has ended. Ask again.") }
-        guard c.it.by == d.id || c.elsewhere, c.it.device != d.id, let pk = d.approve, let k = try? P256.Signing.PublicKey(x963Representation: pk), let s = try? P256.Signing.ECDSASignature(derRepresentation: a.signature), k.isValidSignature(s, for: LinkProof.change(host: me.id, c.it, allow: a.allow)) else { throw LinkError.refused("The Mac didn't accept that approval.") }
+        guard c.it.by == d.id || c.elsewhere, c.it.device != d.id, case let what = LinkProof.change(host: me.id, c.it, allow: a.allow), c.it.add && a.allow ? Self.mayAdd(d, a.signature, what) : Self.signed(d.approve, a.signature, what) else { throw LinkError.refused("The Mac didn't accept that approval.") }
         changes[a.id]?.allowed = a.allow
         guard a.allow else { if c.it.add, newPhone?.device.id == c.it.device { answerPhone(false) }; return }
         do {
@@ -199,7 +206,7 @@ import UniformTypeIdentifiers
     }
     private func pairTV(_ from: Device, _ b: TVPairing) throws {
         guard library.state == .open else { throw LinkError.refused("Unlock VideoVault on the Mac first.") }
-        guard let me, let a = from.approve, b.code.secret.count >= 16, b.code.id.count == 32, let k = try? P256.Signing.PublicKey(x963Representation: a), let s = try? P256.Signing.ECDSASignature(derRepresentation: b.signature), k.isValidSignature(s, for: LinkProof.adding(host: me.id, tv: b.code)) else { throw LinkError.refused("This device isn't allowed to add another one.") }
+        guard let me, b.code.secret.count >= 16, b.code.id.count == 32, Self.mayAdd(from, b.signature, LinkProof.adding(host: me.id, tv: b.code)) else { throw LinkError.refused("This device isn't allowed to add another one.") }
         let known = device(b.code.id), d: Device
         if b.code.isTV { guard known?.kind != .phone else { throw LinkError.refused("That isn't an Apple TV.") }; d = Device(id: b.code.id, name: Self.tidyName(b.code.name, "Apple TV"), kind: .tv) } else {
             guard let a = b.code.approve, let u = b.code.unlock, a.count == 65, u.count == 65, (try? P256.Signing.PublicKey(x963Representation: a)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: u)) != nil else { throw LinkError.refused("That code isn't complete. Show a new one on the new device.") }
@@ -289,6 +296,7 @@ import UniformTypeIdentifiers
         case (.phone, "waiting"): return try json(waiting(d))
         case (.phone, "approve"): try await approve(d, body(r)); return ok
         case (.phone, "change"): try await answer(d, body(r)); return ok
+        case (.phone, "adder"): try adder(d, body(r)); return ok
         case (.phone, "pair") where p.last == "tv": try pairTV(d, body(r)); return ok
         case (_, "pair") where p.last == "claim":
             guard let t = tv, t.code.id == id, let me else { return nil }; tv = (t.code, min(t.ends, Date().addingTimeInterval(15)))   // it can ask again if the answer got lost

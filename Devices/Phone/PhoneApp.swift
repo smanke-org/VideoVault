@@ -21,7 +21,7 @@ struct Requests: View {
     #if os(visionOS)
     private var isEmpty: Bool { model.others.isEmpty && model.changes.isEmpty }
     #else
-    private var isEmpty: Bool { model.others.isEmpty && model.changes.isEmpty && !(model.isOpen && (model.meeting != nil || !model.found.isEmpty)) }
+    private var isEmpty: Bool { model.others.isEmpty && model.changes.isEmpty && model.meeting == nil && model.found.isEmpty }
     @ViewBuilder private var news: some View { if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange) } }
     #endif
     var body: some View {
@@ -39,13 +39,13 @@ struct Requests: View {
             }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
         }
         #if !os(visionOS)
-        if model.isOpen, let d = model.meeting {
+        if let d = model.meeting {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Add “\(d.code.name)”?", systemImage: "visionpro").font(.headline); Text(d.number).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit()).frame(maxWidth: .infinity)
                 Text("Only add it if it shows this same number. It will be able to open your library, play from it, and add or remove devices.").font(.footnote).foregroundStyle(.secondary); news
                 HStack { Button { model.add(d, false) } label: { Text("Cancel").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.add(d, true) } label: { Label("Add", systemImage: Biometry.symbol).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
             }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
-        } else if model.isOpen, let e = model.found.first {
+        } else if let e = model.found.first {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Apple Vision Pro", systemImage: "visionpro").font(.headline); Text("wants to join your library.").foregroundStyle(.secondary); news
                 HStack { Button { model.pass(e) } label: { Text("Not Now").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.meet(e) } label: { Text("Continue").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
@@ -129,9 +129,9 @@ struct SettingsView: View {
             Form {
                 Status()
                 Section {
-                    if model.isOpen { NavigationLink { DevicesView(desk: DeviceDesk(model) { try await FaceKeys.confirmed($0) }, confirms: Biometry.name).navigationTitle("Devices").navigationBarTitleDisplayMode(.inline) } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") } }
+                    if model.isOpen { NavigationLink { DevicesView(desk: DeviceDesk(model) { try await $1 ? Adding.confirmed($0) : FaceKeys.confirmed($0) }, confirms: Biometry.name).navigationTitle("Devices").navigationBarTitleDisplayMode(.inline) } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") } }
                     else { Label("Devices", systemImage: "laptopcomputer.and.iphone").foregroundStyle(.secondary) }
-                } footer: { Text(model.isOpen ? "Add or remove the devices that play from your library." : "Open the library to add or remove devices.") }
+                } footer: { Text(model.isOpen ? "Add or remove the devices that play from your library.\(Adding.hint)" : "Open the library to add or remove devices.") }
                 #if !os(visionOS)
                 Section { Button { model.scan = .tv } label: { Label("Scan a New Device", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the new iPhone, iPad, Mac or Apple TV and scan the code it shows. An Apple Vision Pro shows no code: open VideoVault on it, and this \(Biometry.device) offers to add it. The library on the Mac has to be unlocked.") }
                 #endif

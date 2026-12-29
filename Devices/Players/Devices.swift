@@ -13,10 +13,10 @@ import Link
     @Published private(set) var busy = false
     @Published var note: String?
     @Published var good: String?
-    private let model: LibraryModel, sign: (String) async throws -> PhoneKeys?
+    private let model: LibraryModel, sign: (String, Bool) async throws -> PhoneKeys?
     private var work: Task<Void, Never>?
     /// `sign` asks for a fingerprint or a look and gives back the keys, or nil where there's nothing to ask with.
-    init(_ m: LibraryModel, sign: @escaping (String) async throws -> PhoneKeys?) { model = m; self.sign = sign }
+    init(_ m: LibraryModel, sign: @escaping (String, Bool) async throws -> PhoneKeys?) { model = m; self.sign = sign }
 
     func isThis(_ d: DeviceInfo) -> Bool { d.id == model.me?.id }
     func load() async { guard let l = model.link else { return }; do { devices = try await l.call(model.path("devices")) } catch { note = error.localizedDescription } }
@@ -45,7 +45,7 @@ import Link
     func remove(_ d: DeviceInfo) { change(d.id, add: false, d.name) }
     private func change(_ id: Data, add: Bool, _ name: String) {
         run { [self] l in
-            let keys = try await sign(add ? "Add \(name)" : "Remove \(name)")
+            let keys = try await sign(add ? "Add \(name)" : "Remove \(name)", add)
             let c: DeviceChange = try await l.call(model.path("change/ask"), ChangeRequest(device: id, add: add, elsewhere: keys == nil))
             if let keys { try await PhoneLink.answer(c, allow: true, l, keys: keys) } else {
                 phase = .elsewhere(c); Debug.log("CHANGE waits")
