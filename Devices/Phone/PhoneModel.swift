@@ -42,18 +42,28 @@ import SwiftUI
     private func check() async {
         guard let link, busy == nil else { return }
         do {
-            let w: Waiting = try await link.call("/waiting"); if waiting == nil || waiting?.asks != w.asks || waiting?.ephemeral != w.ephemeral { waiting = w }
+            let w: Waiting = try await link.call("/waiting"); if waiting == nil || waiting?.asks != w.asks || waiting?.changes != w.changes || waiting?.ephemeral != w.ephemeral { waiting = w }
             if note != nil, tv == nil, !isOpen, asked == false { note = nil }
             if let id = wanted, busy == nil, let a = others.first(where: { $0.id == id || Debug.env("VV_NUDGE") != nil }) { wanted = nil; answer(a, true); return }
             // Opening the app is asking to see the library, unless an Apple TV or a Mac is waiting for an answer.
-            if !isOpen, !asked, others.isEmpty, wanted == nil, busy == nil, Debug.env("VV_AUTO") == nil { open() }
+            if !isOpen, !asked, others.isEmpty, changes.isEmpty, wanted == nil, busy == nil, Debug.env("VV_AUTO") == nil { open() }
         } catch { if !Task.isCancelled, !isOpen { waiting = nil; note = error.localizedDescription } }
         #if DEBUG
-        if Debug.env("VV_AUTO") != nil, let a = others.first { answer(a, true) }
+        if Debug.env("VV_AUTO") != nil, let a = others.first { answer(a, true) } else if Debug.env("VV_AUTO") != nil, let c = changes.first { answer(c, true) }
         #endif
     }
     /// Apple TVs and Macs that wait for an answer.
     var others: [Waiting.Ask] { waiting?.asks.filter { $0.device != me?.id } ?? [] }
+
+    /// Devices another one wants to add or remove, which need a yes here.
+    var changes: [DeviceChange] { waiting?.changes ?? [] }
+    func answer(_ c: DeviceChange, _ yes: Bool) {
+        asked = true
+        run(yes ? "Confirming…" : "Refusing…") { [self] in
+            guard let link else { return }; try await PhoneLink.answer(c, allow: yes, link, keys: FaceKeys.confirmed(yes ? "\(c.add ? "Add" : "Remove") \(c.name)" : "Refuse \(c.byName)"))
+            waiting?.changes = nil; good = yes ? "\(c.name) is \(c.add ? "paired" : "removed")." : "\(c.byName) was refused."; Debug.log(yes ? "CONFIRMED" : "REFUSED")
+        }
+    }
 
     // MARK: Opening the library
 
@@ -73,7 +83,7 @@ import SwiftUI
         else { note = "That isn't a VideoVault code." }
     }
     private func run(_ what: String, _ f: @escaping () async throws -> Void) { guard busy == nil else { return }; busy = what; note = nil; good = nil; Task { do { try await f() } catch LAError.userCancel { } catch LAError.appCancel { } catch LAError.systemCancel { } catch { note = error.localizedDescription; Debug.log("ERROR \(error)") }; busy = nil } }
-    private static let compare = "Compare this number with the one on the Mac, then click Pair there."
+    private static let compare = "Compare this number with the one shown next to the code, then confirm it there."
     private func pair(_ c: HostCode) { run(Self.compare) { [self] in try await FaceKeysCheck.available(); try await pairing(c) } }
     private func pairing(_ c: HostCode) async throws {
         guard let me else { return }; try FaceKeys.make()

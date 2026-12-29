@@ -15,6 +15,12 @@ public protocol PhoneKeys: Sendable {
     func secret(with ephemeral: Data) throws -> SharedSecret
 }
 
+/// An Apple TV has no biometrics, so it has nothing to sign with. It still takes part in the number both sides show.
+public struct TVKeys: PhoneKeys {
+    public init() {}; public var approve: Data { Data("tv".utf8) }; public var unlock: Data { Data() }
+    public func sign(_ d: Data) throws -> Data { throw LinkError.locked }
+    public func secret(with e: Data) throws -> SharedSecret { throw LinkError.locked }
+}
 public enum PhoneLink {
     /// Finds the Mac that shows this typed code. Any other Mac can't prove it knows it.
     public static func find(_ typed: String, me: LinkIdentity, at e: NWEndpoint? = nil, patience: Double = 30) async throws -> HostCode {
@@ -29,13 +35,13 @@ public enum PhoneLink {
     }
     /// The number the Mac shows while it waits for a yes.
     public static func check(_ c: HostCode, me: LinkIdentity, keys: PhoneKeys) -> String { LinkProof.check(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock) }
-    public static func pair(_ c: HostCode, me: LinkIdentity, name: String, keys: PhoneKeys, patience: Int = 30) async throws -> Paired {
+    public static func pair(_ c: HostCode, me: LinkIdentity, name: String, keys: PhoneKeys, tv: Bool = false, patience: Int = 30) async throws -> Paired {
         let l = HostLink(me: me, host: c.id, port: c.port, hosts: c.hosts)
         // The first connection fails at once while iOS is still asking about the local network, so keep trying while that's answered.
         for left in (0..<patience).reversed() {
             do { try await l.connect().c.cancel(); break } catch LinkError.unreachable { if left == 0 { throw LinkError.failed("The Mac can't be reached. In Settings › Apps › VideoVault on this device, turn on Local Network. Also check that VideoVault is open on the Mac and that both are on the same network, then use a new code.") }; try await Task.sleep(for: .seconds(1)) }
         }
-        let h: Hello = try await l.call("/pair/phone", PhonePairing(name: name, approve: keys.approve, unlock: keys.unlock, proof: LinkProof.phone(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock)))
+        let h: Hello = try await l.call("/pair/phone", PhonePairing(name: name, approve: keys.approve, unlock: keys.unlock, proof: LinkProof.phone(c.secret, host: c.id, device: me.id, approve: keys.approve, unlock: keys.unlock), tv: tv ? true : nil))
         await l.learn(h.hosts); return Paired(host: c.id, port: c.port, hosts: await l.hosts)
     }
     /// Opens the library for this device itself. `confirm` asks for Face ID and gives back keys that work.
@@ -46,6 +52,8 @@ public enum PhoneLink {
         guard let x = r.token else { throw LinkError.refused("The Mac didn't open the library. Try again.") }; return x
     }
     public static func add(_ tv: TVCode, _ l: HostLink, keys: PhoneKeys) async throws { try await l.send("/pair/tv", TVPairing(code: tv, signature: keys.sign(LinkProof.adding(host: l.host, tv: tv)))) }
+    /// Says yes or no to adding or removing a device.
+    public static func answer(_ c: DeviceChange, allow: Bool, _ l: HostLink, keys: PhoneKeys) async throws { try await l.send("/change", ChangeAnswer(id: c.id, allow: allow, signature: keys.sign(LinkProof.change(host: l.host, c, allow: allow)))) }
     public static func answer(_ a: Waiting.Ask, allow: Bool, _ w: Waiting, _ l: HostLink, keys: PhoneKeys) async throws {
         var wrap: Data?
         if allow, let id = w.library, let e = w.ephemeral { wrap = LinkProof.wrap(try keys.secret(with: e), library: id).withUnsafeBytes { Data($0) } }

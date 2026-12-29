@@ -88,10 +88,10 @@ struct TouchKeys: PhoneKeys {
         if Store.test != nil { approve = try P256.Signing.PrivateKey(rawRepresentation: a).publicKey.x963Representation; unlock = try P256.KeyAgreement.PrivateKey(rawRepresentation: u).publicKey.x963Representation }
         else { approve = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: a, authenticationContext: c).publicKey.x963Representation; unlock = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: u, authenticationContext: c).publicKey.x963Representation }
     }
-    static func confirmed(_ w: Way, _ c: LAContext = LAContext()) async throws -> TouchKeys {
+    static func confirmed(_ w: Way, _ c: LAContext = LAContext(), why: String = "open your library") async throws -> TouchKeys {
         if Store.test != nil { return try TouchKeys() }
         c.localizedFallbackTitle = ""
-        guard try await c.evaluatePolicy(w == .touch ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthenticationWithCompanion, localizedReason: "open your library") else { throw LinkError.failed("That wasn't confirmed.") }
+        guard try await c.evaluatePolicy(w == .touch ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthenticationWithCompanion, localizedReason: why) else { throw LinkError.failed("That wasn't confirmed.") }
         return try TouchKeys(c)
     }
     /// Whether new keys accept the yes these were just used with, without asking again.

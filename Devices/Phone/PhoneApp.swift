@@ -24,7 +24,14 @@ struct Requests: View {
                 Label(a.name, systemImage: a.mac == true ? "desktopcomputer" : "appletv.fill").font(.headline); Text(model.waiting?.library == nil ? "wants to open your library." : "wants to open your library, which is locked on the Mac.").foregroundStyle(.secondary)
                 HStack { Button { model.answer(a, false) } label: { Text("Refuse").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.answer(a, true) } label: { Label("Unlock", systemImage: Biometry.symbol).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
             }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
-        } }.padding(.horizontal, 16).padding(.top, model.others.isEmpty ? 0 : 8)
+        }
+        ForEach(model.changes) { c in
+            VStack(alignment: .leading, spacing: 12) {
+                Label(c.byName, systemImage: "laptopcomputer.and.iphone").font(.headline); Text("wants to \(c.add ? "add" : "remove") “\(c.name)”\(c.add ? "." : ", which then can't connect any more.")").foregroundStyle(.secondary)
+                if let n = c.check { Text(n).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit()).frame(maxWidth: .infinity); Text("Only confirm if the new device shows this number.").font(.footnote).foregroundStyle(.secondary) }
+                HStack { Button { model.answer(c, false) } label: { Text("Refuse").frame(maxWidth: .infinity) }.buttonStyle(.bordered); Button { model.answer(c, true) } label: { Label(c.add ? "Add" : "Remove", systemImage: Biometry.symbol).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }.controlSize(.large).disabled(model.busy != nil)
+            }.padding(18).background(.regularMaterial, in: .rect(cornerRadius: 22)).frame(maxWidth: 520)
+        } }.padding(.horizontal, 16).padding(.top, model.others.isEmpty && model.changes.isEmpty ? 0 : 8)
     }
 }
 
@@ -37,7 +44,7 @@ struct PairView: View {
                 #if os(visionOS)
                 TypeCode()
                 #else
-                Section { Button { model.scan = .mac } label: { Label("Scan the Mac's Code", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("Pair with your Mac") } footer: { Text("On the Mac, open VideoVault, then Settings › Devices, and click Pair a Device. Both have to be on the same network.") }
+                Section { Button { model.scan = .mac } label: { Label("Scan the Code", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("Pair with your Mac") } footer: { Text("On the Mac that holds the library, open VideoVault, then Settings › Devices, and click Pair a Device. Or use a device that's already paired: choose Devices › Add a Device there. Both have to be on the same network.") }
                 #endif
             }
             .navigationTitle(appTitle)
@@ -89,6 +96,10 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Status()
+                Section {
+                    if model.isOpen { NavigationLink { DevicesView(desk: DeviceDesk(model) { try await FaceKeys.confirmed($0) }, confirms: Biometry.name).navigationTitle("Devices").navigationBarTitleDisplayMode(.inline) } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") } }
+                    else { Label("Devices", systemImage: "laptopcomputer.and.iphone").foregroundStyle(.secondary) }
+                } footer: { Text(model.isOpen ? "Add or remove the devices that play from your library." : "Open the library to add or remove devices.") }
                 #if !os(visionOS)
                 Section { Button { model.scan = .tv } label: { Label("Add Apple TV", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the Apple TV and scan the code it shows. The library on the Mac has to be unlocked.") }
                 #endif
@@ -102,7 +113,7 @@ struct SettingsView: View {
             .sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
             #endif
             .alert("Add “\(model.tv?.name ?? "")”?", isPresented: Binding(get: { model.tv != nil }, set: { if !$0 { model.tv = nil } })) { Button("Add") { if let t = model.tv { model.add(t) } }; Button("Cancel", role: .cancel) {} } message: { Text("It will be able to ask to open your library.") }
-            .confirmationDialog("Unpair this \(Biometry.device)?", isPresented: $unpairing, titleVisibility: .visible) { Button("Unpair", role: .destructive) { dismiss(); model.unpair() } } message: { Text("Also remove it in VideoVault on the Mac, in Settings › Devices.") }
+            .confirmationDialog("Unpair this \(Biometry.device)?", isPresented: $unpairing, titleVisibility: .visible) { Button("Unpair", role: .destructive) { dismiss(); model.unpair() } } message: { Text("Also remove it from the library, under Devices on another paired device or in Settings › Devices on the Mac.") }
         }
         .onDisappear { model.good = nil }
     }

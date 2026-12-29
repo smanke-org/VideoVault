@@ -23,7 +23,7 @@ struct DeviceSettings: View {
                 ForEach(model.library.devices) { d in
                     let s = h.sessions.first { $0.device == d.id }
                     HStack {
-                        Image(systemName: d.kind == .tv ? "appletv" : d.name.hasSuffix("(Mac)") ? "desktopcomputer" : d.name.contains("Vision") ? "visionpro" : d.name.contains("iPad") ? "ipad" : "iphone").foregroundStyle(.secondary).frame(width: 24)
+                        Image(systemName: d.symbol).foregroundStyle(.secondary).frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) { Text(d.name); Caption(s.map { $0.playing.map { -$0.timeIntervalSinceNow < 90 } ?? false ? "Playing now" : "Connected" } ?? "Paired \(d.added.formatted(date: .abbreviated, time: .omitted))") }
                         Spacer(); if let s { Button("Disconnect") { h.end(s.id) } }
                         Menu { Button("Rename…") { name = d.name; renaming = d }; Button("Remove…", role: .destructive) { removing = d } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(d.name)")

@@ -1,6 +1,6 @@
 name: VideoVaultDevices
 options: {bundleIdPrefix: com.smanke, deploymentTarget: {iOS: "26.0", tvOS: "26.0", visionOS: "26.0"}, createIntermediateGroups: true}
-settings: {base: {SWIFT_VERSION: "5.0", DEVELOPMENT_TEAM: 32CWL275JJ, CODE_SIGN_STYLE: Automatic, MARKETING_VERSION: "0.1.8", CURRENT_PROJECT_VERSION: "1", PRODUCT_NAME: VideoVault, ENABLE_USER_SCRIPT_SANDBOXING: YES}}
+settings: {base: {SWIFT_VERSION: "5.0", DEVELOPMENT_TEAM: 32CWL275JJ, CODE_SIGN_STYLE: Automatic, MARKETING_VERSION: "0.1.9", CURRENT_PROJECT_VERSION: "1", PRODUCT_NAME: VideoVault, ENABLE_USER_SCRIPT_SANDBOXING: YES}}
 targets:
   # The Apple TV app has the iPhone app's identifier: tvOS can only notify an iPhone that has "the same" app.
   VideoVaultTV:

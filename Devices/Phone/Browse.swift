@@ -37,13 +37,17 @@ struct BrowseView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { Requests() }
         .sheet(isPresented: $settings) { SettingsView() }
+        #if DEBUG
+        .sheet(isPresented: $managing) { NavigationStack { let d = DeviceDesk(model) { try await FaceKeys.confirmed($0) }; DevicesView(desk: d, confirms: Biometry.name).navigationTitle("Devices").task { await d.test() } } }
+        #endif
         .onChange(of: model.library?.version, initial: true) {
             guard let l = model.library else { return }; if !l.lists.contains(where: { $0.id == chosen }) { chosen = "all" }
             guard let n = Debug.env("VV_PLAY"), !tested, let v = l.videos.first else { return }; tested = true
-            switch n { case "browse": break; case "random": model.randomPicture(v); case "detail": path.append(v); case "settings": settings = true; case "list": if let x = l.lists.first(where: { $0.id == "all" }) { path.append(x) }; default: model.play(v, at: 0) }
+            switch n { case "browse": break; case "devices", "invite": managing = true; case "random": model.randomPicture(v); case "detail": path.append(v); case "settings": settings = true; case "list": if let x = l.lists.first(where: { $0.id == "all" }) { path.append(x) }; default: model.play(v, at: 0) }
         }
     }
     @State private var tested = false
+    @State private var managing = false
     @ToolbarContentBuilder private var bar: some ToolbarContent {
         ToolbarItem { Button("Lock", systemImage: "lock") { model.lock() } }; ToolbarItem { Button("Settings", systemImage: "gearshape") { settings = true } }
     }

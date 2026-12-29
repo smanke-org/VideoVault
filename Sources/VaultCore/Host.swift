@@ -13,6 +13,12 @@ import UniformTypeIdentifiers
     /// `help` is a Mac asking for a yes on an iPhone. It lasts only while that Mac keeps looking for the answer.
     private struct Ask { var ask: Waiting.Ask; var answer: UnlockResult?, help = false, seen = Date() }
 
+    /// The paired device that shows the code on screen now, and what devices want to change about others.
+    private var inviter: Data?, joining: Data?, changes: [UUID: Change] = [:]
+    private struct Change { var it: DeviceChange, elsewhere: Bool, at = Date(), allowed: Bool? = nil }
+
+    /// Whether a paired device, not this Mac, shows the code and decides.
+    public var isInviting: Bool { inviter != nil }
     @Published public private(set) var isOn = false
     @Published public private(set) var problem: String?
     @Published public private(set) var sessions: [Session] = []
@@ -97,7 +103,7 @@ import UniformTypeIdentifiers
         if library.state != .open { if !sessions.isEmpty || !streams.isEmpty { endAll() }; cancelPairing() }   // a TV just added may still collect its answer
         refreshTrust(); if isOn, listener == nil { listen() }
         // A removed device is cut off at once.
-        if library.state == .open { let k = Set(library.devices.map(\.id)); for s in sessions where !k.contains(s.device) { end(s.id) }; for (i, l) in links where !k.contains(l.0) && !isPairing { l.1.c.cancel(); links[i] = nil } }
+        if library.state == .open { let k = Set(library.devices.map(\.id)); for s in sessions where !k.contains(s.device) { end(s.id) }; for (i, l) in links where !k.contains(l.0) && !isPairing && l.0 != joining { l.1.c.cancel(); links[i] = nil } }
         if library.state == .none || library.state == .moved || (library.state == .open && me != nil && ((try? library.hostIdentityIfNeeded(false)) ?? nil)?.id != me?.id) { listener?.cancel(); listener = nil; me = nil; if isOn { listen() } }
     }
     private var isPairing: Bool { code != nil || tv != nil }
@@ -110,7 +116,7 @@ import UniformTypeIdentifiers
         asks = asks.filter { now.timeIntervalSince($0.value.ask.at) < 180 && (!$0.value.help || now.timeIntervalSince($0.value.seen) < 12) }
         // A device that went quiet has left; it has to be let in again.
         for s in sessions where now.timeIntervalSince(s.seen) > 150 || now.timeIntervalSince(s.used) > 45 * 60 { end(s.id) }   // checking for changes doesn't count as use
-        receiving.tidy()
+        changes = changes.filter { now.timeIntervalSince($0.value.at) < 180 }; receiving.tidy()
         for (k, v) in streams where now.timeIntervalSince(v.used) > 600 { v.s.stop(); streams[k] = nil }
         if sessions.isEmpty != (awake == nil) { if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil } else { awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiatedAllowingIdleSystemSleep], reason: "Playing on another device") } }
     }
@@ -119,7 +125,10 @@ import UniformTypeIdentifiers
     public var isReceiving: Bool { receiving.isBusy }
     private lazy var receiving = Receiving(library)
     public var isPlayingSomewhere: Bool { sessions.contains { $0.playing.map { -$0.timeIntervalSinceNow < 90 } ?? false } }
-    public func end(_ id: UUID) { sessions.removeAll { $0.id == id }; if sessions.isEmpty { stopStreams() } }
+    public func end(_ id: UUID) {
+        if let s = sessions.first(where: { $0.id == id }) { if inviter == s.device { cancelPairing() }; changes = changes.filter { $0.value.it.by != s.device } }   // what it was changing ends with it
+        sessions.removeAll { $0.id == id }; if sessions.isEmpty { stopStreams() }
+    }
     public func endAll() { sessions = []; stopStreams() }
     private func stopStreams() { for s in streams.values { s.s.stop() }; streams = [:]; cached = nil }
 
@@ -131,23 +140,62 @@ import UniformTypeIdentifiers
         let e = extra.trimmingCharacters(in: .whitespaces); if !e.isEmpty { out.append(e) }; return out
     }
     public func startPairing() throws {
-        guard library.state == .open else { throw VaultError.locked }; lastPaired = nil
+        guard library.state == .open else { throw VaultError.locked }; lastPaired = nil; inviter = nil
         guard let id = try library.hostIdentity() else { throw VaultError.locked }
         let typed = TypedCode.new(); code = HostCode(hosts: Self.addresses(extraAddress), port: port, id: id.id, secret: TypedCode.secret(typed)); typedCode = typed; codeEnds = Date().addingTimeInterval(300)
         if let m = me, m.id != id.id { listener?.cancel(); listener = nil; me = nil }
         if !isOn { start() } else { listen() }; refreshTrust(); advertise()
     }
-    public func cancelPairing() { code = nil; answerPhone(false); refreshTrust(); advertise() }
+    public func cancelPairing() { code = nil; inviter = nil; answerPhone(false); refreshTrust(); advertise() }
     public func answerPhone(_ yes: Bool) { newPhone = nil; let a = phoneAnswer; phoneAnswer = nil; a?.resume(returning: yes) }
 
     private func pairPhone(_ id: Data, _ b: PhonePairing) async throws -> Data {
-        guard let c = code, let me, Date() < codeEnds, newPhone == nil, library.state == .open, b.approve.count == 65, b.unlock.count == 65, LinkProof.matches(b.proof, LinkProof.phone(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock)),
-              (try? P256.Signing.PublicKey(x963Representation: b.approve)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: b.unlock)) != nil else { throw LinkError.refused("That code is no longer valid. Show a new one on the Mac.") }
-        let d = Device(id: id, name: Self.tidyName(b.name, "iPhone"), kind: .phone, approve: b.approve, unlock: b.unlock)
-        code = nil; advertise()   // used up
+        guard let c = code, let me, Date() < codeEnds, newPhone == nil, library.state == .open, b.tv == true ? b.approve == TVKeys().approve && b.unlock.isEmpty : b.approve.count == 65 && b.unlock.count == 65, LinkProof.matches(b.proof, LinkProof.phone(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock)),
+              b.tv == true || (try? P256.Signing.PublicKey(x963Representation: b.approve)) != nil && (try? P256.KeyAgreement.PublicKey(x963Representation: b.unlock)) != nil else { throw LinkError.refused("That code is no longer valid. Show a new one on the Mac.") }
+        let d = b.tv == true ? Device(id: id, name: Self.tidyName(b.name, "Apple TV"), kind: .tv) : Device(id: id, name: Self.tidyName(b.name, "iPhone"), kind: .phone, approve: b.approve, unlock: b.unlock)
+        code = nil; joining = id; advertise(); defer { joining = nil }   // the code is used up, but this one still waits for its answer
         let yes = await withCheckedContinuation { k in phoneAnswer = k; newPhone = NewPhone(name: d.name, check: LinkProof.check(c.secret, host: me.id, device: id, approve: b.approve, unlock: b.unlock), device: d); Task { try? await Task.sleep(for: .seconds(120)); if self.newPhone?.device.id == id { self.answerPhone(false) } } }
         guard yes, library.state == .open else { refreshTrust(); throw LinkError.refused("The Mac didn't accept this device.") }
         try library.addDevice(d); lastPaired = d.name; refreshTrust(); return try JSONEncoder().encode(hello())
+    }
+    // MARK: Devices that add and remove devices
+
+    private func info() -> [DeviceInfo] { library.devices.map { d in DeviceInfo(id: d.id, name: d.name, symbol: d.symbol, added: d.added, connected: sessions.contains { $0.device == d.id }) } }
+    /// Shows a code on a paired device. Nobody gets in with it before a protected key has said yes to that very device.
+    private func invite(_ d: Device) throws -> Invite {
+        guard inviter == d.id || code == nil && newPhone == nil else { throw LinkError.refused("Another device is being added right now. Try again in a few minutes.") }
+        if newPhone != nil { answerPhone(false) }
+        do { try startPairing() } catch { throw LinkError.refused("A code can't be shown right now. Try again in a moment.") }
+        inviter = d.id; return Invite(code: code.map { LinkCode.text($0, "host") } ?? "", typed: TypedCode.shown(typedCode))
+    }
+    private func invited(_ d: Device) -> InviteState {
+        guard inviter == d.id else { return InviteState(isOn: false) }
+        if let n = newPhone { return InviteState(isOn: true, device: n.device.id, name: n.name, check: n.check) }; return InviteState(isOn: code != nil)
+    }
+    /// Notes what a device wants to change. It happens only with a signature from this device or, if that has no biometrics, from a paired iPhone or iPad.
+    private func ask(_ d: Device, _ r: ChangeRequest) throws -> DeviceChange {
+        let name: String, check: String?
+        if r.add { guard inviter == d.id, let n = newPhone, n.device.id == r.device else { throw LinkError.refused("That device is no longer waiting. Show a new code.") }; (name, check) = (n.name, n.check) }
+        else { guard r.device != d.id, let t = device(r.device) else { throw LinkError.refused("That device isn't paired any more.") }; (name, check) = (t.name, nil) }
+        if r.elsewhere, !library.devices.contains(where: { $0.kind == .phone && !$0.isMac && $0.id != d.id && $0.id != r.device }) { throw LinkError.refused("An iPhone or iPad has to confirm this, and no other one is paired. Do it in VideoVault on the Mac that holds the library.") }
+        changes = changes.filter { $0.value.it.by != d.id }
+        let c = DeviceChange(id: UUID(), device: r.device, add: r.add, name: name, check: check, by: d.id, byName: d.name); changes[c.id] = Change(it: c, elsewhere: r.elsewhere); return c
+    }
+    private func answer(_ d: Device, _ a: ChangeAnswer) async throws {
+        guard library.state == .open, let me, let c = changes[a.id], c.allowed == nil else { throw LinkError.refused("That request has ended. Ask again.") }
+        guard c.it.by == d.id || c.elsewhere, c.it.device != d.id, let pk = d.approve, let k = try? P256.Signing.PublicKey(x963Representation: pk), let s = try? P256.Signing.ECDSASignature(derRepresentation: a.signature), k.isValidSignature(s, for: LinkProof.change(host: me.id, c.it, allow: a.allow)) else { throw LinkError.refused("The Mac didn't accept that approval.") }
+        changes[a.id]?.allowed = a.allow
+        guard a.allow else { if c.it.add, newPhone?.device.id == c.it.device { answerPhone(false) }; return }
+        do {
+            if c.it.add {
+                guard newPhone?.device.id == c.it.device else { throw LinkError.refused("That device is no longer waiting. Show a new code.") }
+                answerPhone(true); let end = Date().addingTimeInterval(5); while !library.devices.contains(where: { $0.id == c.it.device }), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+                guard library.devices.contains(where: { $0.id == c.it.device }) else { throw LinkError.refused("The device couldn't be added. Try again.") }
+            } else {
+                guard device(c.it.device) != nil else { return }
+                do { try library.removeDevice(c.it.device) } catch { throw LinkError.refused("The device couldn't be removed. Try again, or remove it on the Mac that holds the library.") }
+            }
+        } catch { changes[a.id]?.allowed = false; throw error }
     }
     private func pairTV(_ from: Device, _ b: TVPairing) throws {
         guard library.state == .open else { throw LinkError.refused("Unlock VideoVault on the Mac first.") }
@@ -160,14 +208,15 @@ import UniformTypeIdentifiers
     /// Only while something is being paired can this Mac be found on the network, under a name that says nothing.
     /// Announced again now and then: the first time, macOS asks the owner about the local network, and what was announced before the answer is lost.
     private func advertise(again: Bool = false) { let on = isPairing; if again, on { listener?.service = nil }; if on, listener?.service == nil { listener?.service = .init(name: UUID().uuidString, type: "_vvlink._tcp") } else if !on, listener?.service != nil { listener?.service = nil } }
-    private static func tidyName(_ s: String, _ none: String) -> String { let t = String(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }).trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? none : String(t.prefix(60)) }
+    nonisolated static func tidyName(_ s: String, _ none: String) -> String { let t = String(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }).trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? none : String(t.prefix(60)) }
 
     // MARK: Unlocking
 
     private func hello() -> Hello { Hello(state: library.state == .open ? "open" : library.state == .locked ? "locked" : "unavailable", hosts: Self.addresses(extraAddress)) }
     private func waiting(_ d: Device) -> Waiting {
         let f = library.state == .locked ? library.readDeviceFile() : nil
-        return Waiting(library: f?.library, ephemeral: f?.slots.first { $0.device == d.id }?.ephemeral, asks: asks.values.filter { a in a.answer == nil && (a.ask.device == d.id || a.help || device(a.ask.device)?.kind == .tv) }.map(\.ask).sorted { $0.at < $1.at })
+        return Waiting(library: f?.library, ephemeral: f?.slots.first { $0.device == d.id }?.ephemeral, asks: asks.values.filter { a in a.answer == nil && (a.ask.device == d.id || a.help || device(a.ask.device)?.kind == .tv) }.map(\.ask).sorted { $0.at < $1.at },
+                       changes: library.state == .open ? changes.values.filter { $0.elsewhere && $0.allowed == nil && $0.it.by != d.id && $0.it.device != d.id }.sorted { $0.at < $1.at }.map(\.it) : nil)
     }
     private func approve(_ d: Device, _ a: Approval) async throws {
         guard let me, let ask = asks[a.id], ask.answer == nil else { throw LinkError.refused("That request has ended. Ask again.") }
@@ -233,6 +282,7 @@ import UniformTypeIdentifiers
         switch (d.kind, p.first) {
         case (.phone, "waiting"): return try json(waiting(d))
         case (.phone, "approve"): try await approve(d, body(r)); return ok
+        case (.phone, "change"): try await answer(d, body(r)); return ok
         case (.phone, "pair") where p.last == "tv": try pairTV(d, body(r)); return ok
         case (.tv, "pair") where p.last == "claim":
             guard let t = tv, t.code.id == id, let me else { return nil }; tv = (t.code, min(t.ends, Date().addingTimeInterval(15)))   // it can ask again if the answer got lost
@@ -242,7 +292,7 @@ import UniformTypeIdentifiers
             if tv?.code.id == id { tv = nil; refreshTrust(); advertise() }
             if p.last == "help", d.kind == .phone {
                 let all = library.state == .open ? library.devices : library.readDeviceFile()?.devices ?? []
-                guard all.contains(where: { $0.kind == .phone && $0.id != id && !$0.name.hasSuffix("(Mac)") }) else { throw LinkError.refused("No iPhone or iPad is paired with the library. On the Mac that holds it, choose Settings › Devices, then Pair a Device.") }
+                guard all.contains(where: { $0.kind == .phone && $0.id != id && !$0.isMac }) else { throw LinkError.refused("No iPhone or iPad is paired with the library. On the Mac that holds it, choose Settings › Devices, then Pair a Device.") }
                 asks = asks.filter { $0.value.ask.device != id }; let a = Waiting.Ask(id: UUID(), name: d.name, device: id, at: Date(), mac: true); asks[a.id] = Ask(ask: a, help: true); return try json(UnlockTicket(id: a.id))
             }
             if p.last == "ask" {
@@ -263,6 +313,15 @@ import UniformTypeIdentifiers
         switch p[0] {
         case "ping": return ok
         case "lock": end(sessions[i].id); return ok
+        case "devices": return try json(info())
+        case "rename":
+            let b: DeviceName = try body(r); guard device(b.device) != nil else { throw LinkError.refused("That device isn't paired any more.") }
+            do { try library.renameDevice(b.device, to: b.name) } catch { throw LinkError.refused("The name couldn't be saved. Try again.") }; return ok
+        case "invite":
+            switch p.last { case "start": return try json(invite(d)); case "stop": if inviter == d.id { cancelPairing() }; return ok; default: return try json(invited(d)) }
+        case "change":
+            if p.last == "ask" { return try json(ask(d, body(r))) }; if p.last == "stop" { changes = changes.filter { $0.value.it.by != d.id }; return ok }
+            guard p.count == 2, let u = UUID(uuidString: p[1]), let c = changes[u], c.it.by == d.id else { throw LinkError.refused("Nobody answered in time. Try again.") }; return try json(ChangeResult(allowed: c.allowed))
         case "keys":   // a Mac whose old keys are gone makes new ones once it has been let in
             let k: NewKeys = try body(r)
             guard d.kind == .phone, k.approve.count == 65, k.unlock.count == 65, (try? P256.Signing.PublicKey(x963Representation: k.approve)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: k.unlock)) != nil else { throw LinkError.refused("Those keys can't be used.") }

@@ -37,6 +37,8 @@ enum Snapshot {
         if e("VV_NOTOUCH") != nil || e("VV_AGAIN") != nil { PlayFromMac.testOpen(); for _ in 0..<50 where !PlayFromMac.testAsking && !PlayFromMac.isOpen { try? await Task.sleep(for: .milliseconds(100)) }; print("CLIENT asking \(PlayFromMac.testAsking)"); await shot(w, "37-client-asking", out) }
         for _ in 0..<150 { if PlayFromMac.videoCount > 0 { break }; try? await Task.sleep(for: .milliseconds(200)) }
         print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount) serving \(AppModel.shared.host.isServing)"); await window(w, "31-client-library", out); if e("VV_AGAIN") != nil { return }
+        if e("VV_SETTINGS") != nil { PlayFromMac.settings(); try? await Task.sleep(for: .seconds(1)); await window(NSApp.windows.first { $0.isVisible && $0.toolbarStyle == .preference }, "43-client-settings", out); return }
+        if e("VV_DEVICES") != nil { PlayFromMac.testDevices(); try? await Task.sleep(for: .seconds(1)); await window(w, "40-client-devices", out); for s in w?.sheets ?? [] { await window(s, "41-devices-sheet", out); for t in s.sheets { await window(t, "42-devices-code", out) } }; return }
         if e("VV_RANDOM") != nil { let t = Date(); print("CLIENT random \(await PlayFromMac.testRandom())", String(format: "%.1f s", -t.timeIntervalSinceNow)); try? await Task.sleep(for: .seconds(1)); await window(w, "38-client-random", out) }
         if let f = e("VV_SEND") {   // videos go the other way first
             let at = Date(); PlayFromMac.send(f.split(separator: ",").map { URL(fileURLWithPath: String($0)) }); try? await Task.sleep(for: .seconds(1)); await window(w, "34-client-sending", out)
@@ -74,9 +76,9 @@ enum Snapshot {
         if ProcessInfo.processInfo.environment["VV_SOUND"] != nil { for v in l.videos where v.needsSound { try await l.setSound([v.id], true); let t = Date(); try? await l.makeSound(v.id); let n = l.videos.first { $0.id == v.id }!; print(String(format: "SERVE sound %.1f s for %.0f s of video, %.1f MB", -t.timeIntervalSinceNow, v.duration, Double(n.sound?.length ?? 0) / 1e6)) } }
         try m.host.startPairing(); print("SERVE CODE \(LinkCode.text(m.host.code!, "host"))"); print("SERVE TYPED \(m.host.typedCode)"); var was = "", locked = false
         while true {
-            if m.host.newPhone != nil { m.host.answerPhone(true); print("SERVE paired iPhone") }
+            if m.host.newPhone != nil, !m.host.isInviting { m.host.answerPhone(true); print("SERVE paired iPhone") }
             // A second code for a Mac that an iPhone lets in.
-            if ProcessInfo.processInfo.environment["VV_TWO"] != nil, l.state == .open, l.devices.count == 1, m.host.code == nil, m.host.newPhone == nil { try m.host.startPairing(); print("SERVE SECOND \(m.host.typedCode)") }
+            if ProcessInfo.processInfo.environment["VV_TWO"] == "1", l.state == .open, l.devices.count == 1, m.host.code == nil, m.host.newPhone == nil { try m.host.startPairing(); print("SERVE SECOND \(m.host.typedCode)") }
             let now = "\(l.state) covered \(!m.isOpen) devices \(l.devices.count) sessions \(m.host.sessions.count) pictures \(l.videos.count { $0.poster != nil }) played \(l.videos.map { $0.plays.map { Int($0.seconds) } })"; if now != was { print("SERVE \(now)"); was = now }
             // Locks behind a device that has the library open.
             if !locked, !m.host.sessions.isEmpty, ProcessInfo.processInfo.environment["VV_COVER"] == "1" { locked = true; m.lock(); print("SERVE locked") }

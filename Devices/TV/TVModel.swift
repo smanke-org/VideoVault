@@ -14,7 +14,7 @@ import SwiftUI
 
     func start() {
         Store.bringOver(); do { me = try Store.identity() } catch { note = error.localizedDescription; return }
-        if let p = Store.paired, let me { link = p.link(me); screen = .locked; Debug.log("KNOWN \(p.port)"); ask() } else { pair() }
+        if let p = Store.paired, let me { link = p.link(me); screen = .locked; Debug.log("KNOWN \(p.port)"); ask() } else if let c = Debug.env("VV_TYPED"), !c.isEmpty { typed(c) } else { pair() }
     }
 
     // MARK: Pairing
@@ -39,6 +39,22 @@ import SwiftUI
             Store.paired = p; code = nil; link = p.link(me); screen = .locked; Debug.log("PAIRED"); ask()
         }
     }
+    /// Pairs with a code that another device or the Mac shows, for when no iPhone is around to scan this TV's.
+    func typed(_ s: String) {
+        guard let me else { return }; guard let c = TypedCode.read(s) else { note = "That isn't a complete code."; return }
+        work?.cancel(); note = nil; code = nil; joining = "Looking for your library…"
+        work = Task {
+            defer { joining = nil; check = nil }
+            do {
+                let h = try await PhoneLink.find(c, me: me, at: Debug.env("VV_HOST").flatMap(NWEndpoint.Port.init).map { .hostPort(host: "127.0.0.1", port: $0) })
+                check = PhoneLink.check(h, me: me, keys: TVKeys()); joining = "Compare this number with the one shown next to the code, then confirm it there."
+                let p = try await PhoneLink.pair(h, me: me, name: UIDevice.current.name, keys: TVKeys(), tv: true); if Task.isCancelled { return }
+                Store.paired = p; link = p.link(me); screen = .locked; Debug.log("PAIRED typed"); ask()
+            } catch { if !Task.isCancelled { let n = error.localizedDescription; pair(); note = n } }
+        }
+    }
+    @Published var joining: String?
+    @Published var check: String?
     func unpair() { leave(); Store.reset(); me = try? Store.identity(); link = nil; pair() }
 
     // MARK: Unlocking

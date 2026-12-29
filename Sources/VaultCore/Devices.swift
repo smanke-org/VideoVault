@@ -10,6 +10,10 @@ public struct Device: Codable, Hashable, Identifiable, Sendable {
     var approve: Data?, unlock: Data?
     /// Wrong PINs since this Apple TV was last let in.
     @Added var wrongPINs = 0
+    /// Its symbol, kept from before it was renamed. Until then the name it came with tells.
+    var form: String?
+    public var isMac: Bool { symbol == "desktopcomputer" }
+    public var symbol: String { form ?? (kind == .tv ? "appletv" : name.hasSuffix("(Mac)") ? "desktopcomputer" : name.contains("Vision") ? "visionpro" : name.contains("iPad") ? "ipad" : "iphone") }
 }
 
 /// What this Mac needs before the library is open: who may ask, and each iPhone's locked copy of the library key.
@@ -72,7 +76,7 @@ extension Library {
     /// The old keys stop working with this: the list and its copies of the library key are written again.
     func setKeys(_ id: Data, approve: Data, unlock: Data) throws { try change { c in if let i = c.devices.firstIndex(where: { $0.id == id && $0.kind == .phone }) { c.devices[i].approve = approve; c.devices[i].unlock = unlock } }; writeDeviceFile() }
     func countPIN(_ id: Data, _ n: Int) throws { guard devices.first(where: { $0.id == id })?.wrongPINs != n else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].wrongPINs = n } } }
-    public func renameDevice(_ id: Data, to n: String) throws { let t = n.trimmingCharacters(in: .whitespacesAndNewlines); guard !t.isEmpty else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].name = t } }; writeDeviceFile() }
+    public func renameDevice(_ id: Data, to n: String) throws { let t = RemoteHost.tidyName(n, ""); guard !t.isEmpty else { return }; try change { c in if let i = c.devices.firstIndex(where: { $0.id == id }) { c.devices[i].form = c.devices[i].symbol; c.devices[i].name = t } }; writeDeviceFile() }
     /// An iPhone could open its own copy of the key, so the key changes with it. An Apple TV never had one.
     public func removeDevice(_ id: Data) throws {
         if devices.first(where: { $0.id == id })?.kind == .phone { try rekey({ _ in }) { $0.devices.removeAll { $0.id == id } } } else { try change { $0.devices.removeAll { $0.id == id } }; removePrevious(); writeDeviceFile() }

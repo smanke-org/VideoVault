@@ -49,7 +49,7 @@ final class AppModel: ObservableObject {
             guard let self else { throw LinkError.unreachable }; if self.importLocation == nil { await self.library.refreshLocations() }
             guard let l = self.importLocation else { throw LinkError.refused("The location for new videos isn't connected to the Mac with the library.") }; return l.id
         }
-        PlayFromMac.choose = { [weak self] in self?.chooseFiles() }
+        PlayFromMac.choose = { [weak self] in self?.chooseFiles() }; PlayFromMac.settings = { SettingsWindow.shared.show() }
          host.pinAllowed = { [weak self] in self?.isCovered == false }; applyHost()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in self?.lastUse = Date(); return e }
         let ws = NSWorkspace.shared.notificationCenter

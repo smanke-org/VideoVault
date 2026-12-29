@@ -27,8 +27,9 @@ public enum LinkCode {
 }
 
 public struct Hello: Codable, Sendable { public var state: String, hosts: [String]; public init(state: String, hosts: [String]) { self.state = state; self.hosts = hosts } }
-public struct PhonePairing: Codable { public var name: String, approve: Data, unlock: Data, proof: Data
-    public init(name: String, approve: Data, unlock: Data, proof: Data) { self.name = name; self.approve = approve; self.unlock = unlock; self.proof = proof } }
+/// `tv` is an Apple TV that typed the code. It has no protected keys: `approve` is the word "tv" and `unlock` is empty, so the proof covers that too.
+public struct PhonePairing: Codable { public var name: String, approve: Data, unlock: Data, proof: Data, tv: Bool?
+    public init(name: String, approve: Data, unlock: Data, proof: Data, tv: Bool? = nil) { self.name = name; self.approve = approve; self.unlock = unlock; self.proof = proof; self.tv = tv } }
 public struct TVPairing: Codable { public var code: TVCode, signature: Data; public init(code: TVCode, signature: Data) { self.code = code; self.signature = signature } }
 public struct TVClaim: Codable { public var proof: Data, port: UInt16, hosts: [String]; public init(proof: Data, port: UInt16, hosts: [String]) { self.proof = proof; self.port = port; self.hosts = hosts } }
 /// `pin` says whether a PIN would work now, so a TV offers one only then.
@@ -38,15 +39,34 @@ public struct Waiting: Codable, Sendable {
     /// `mac` is set when another Mac asks, and nil from an older VideoVault.
     public struct Ask: Codable, Identifiable, Hashable, Sendable { public var id: UUID, name: String, device: Data, at: Date, mac: Bool?; public init(id: UUID, name: String, device: Data, at: Date, mac: Bool? = nil) { self.id = id; self.name = name; self.device = device; self.at = at; self.mac = mac } }
     /// Set while the library on the Mac is locked: what this iPhone needs to open its copy of the key.
-    public var library: UUID?, ephemeral: Data?, asks: [Ask]
-    public init(library: UUID?, ephemeral: Data?, asks: [Ask]) { self.library = library; self.ephemeral = ephemeral; self.asks = asks }
+    public var library: UUID?, ephemeral: Data?, asks: [Ask], changes: [DeviceChange]?
+    public init(library: UUID?, ephemeral: Data?, asks: [Ask], changes: [DeviceChange]? = nil) { self.library = library; self.ephemeral = ephemeral; self.asks = asks; self.changes = changes }
 }
+/// A paired device, as another one sees it.
+public struct DeviceInfo: Codable, Hashable, Identifiable, Sendable { public var id: Data, name: String, symbol: String, added: Date, connected: Bool
+    public init(id: Data, name: String, symbol: String, added: Date, connected: Bool) { self.id = id; self.name = name; self.symbol = symbol; self.added = added; self.connected = connected } }
+/// A new name for a paired device, sent within a session.
+public struct DeviceName: Codable, Sendable { public var device: Data, name: String; public init(device: Data, name: String) { self.device = device; self.name = name } }
+/// A code a paired device shows, so a new one can join.
+public struct Invite: Codable, Equatable, Sendable { public var code: String, typed: String; public init(code: String, typed: String) { self.code = code; self.typed = typed } }
+/// How an invitation is going: still on screen, or used by `device`, which shows the same number.
+public struct InviteState: Codable, Equatable, Sendable { public var isOn: Bool, device: Data?, name: String?, check: String?
+    public init(isOn: Bool, device: Data? = nil, name: String? = nil, check: String? = nil) { self.isOn = isOn; self.device = device; self.name = name; self.check = check } }
+/// Adding the device that used the code, or removing one. `elsewhere` asks for the yes on another iPhone or iPad.
+public struct ChangeRequest: Codable, Sendable { public var device: Data, add: Bool, elsewhere: Bool; public init(device: Data, add: Bool, elsewhere: Bool) { self.device = device; self.add = add; self.elsewhere = elsewhere } }
+public struct DeviceChange: Codable, Hashable, Identifiable, Sendable { public var id: UUID, device: Data, add: Bool, name: String, check: String?, by: Data, byName: String
+    public init(id: UUID, device: Data, add: Bool, name: String, check: String?, by: Data, byName: String) { self.id = id; self.device = device; self.add = add; self.name = name; self.check = check; self.by = by; self.byName = byName } }
+public struct ChangeAnswer: Codable, Sendable { public var id: UUID, allow: Bool, signature: Data; public init(id: UUID, allow: Bool, signature: Data) { self.id = id; self.allow = allow; self.signature = signature } }
+/// Nil while nobody has answered.
+public struct ChangeResult: Codable, Sendable { public var allowed: Bool?; public init(allowed: Bool? = nil) { self.allowed = allowed } }
 public struct Approval: Codable { public var id: UUID, allow: Bool, signature: Data, wrap: Data?; public init(id: UUID, allow: Bool, signature: Data, wrap: Data?) { self.id = id; self.allow = allow; self.signature = signature; self.wrap = wrap } }
 /// New protected keys for a device that is already let in, sent within its session.
 public struct NewKeys: Codable { public var approve: Data, unlock: Data; public init(approve: Data, unlock: Data) { self.approve = approve; self.unlock = unlock } }
 public struct PINEntry: Codable { public var pin: String; public init(pin: String) { self.pin = pin } }
 
 public enum LinkProof {
+    /// What a protected key signs to add or remove a device. It names the device, so the yes counts for no other.
+    public static func change(host: Data, _ c: DeviceChange, allow: Bool) -> Data { Data("videovault-change|\(host.base64EncodedString())|\(c.by.base64EncodedString())|\(c.id.uuidString)|\(c.add ? "add" : "remove")|\(c.device.base64EncodedString())|\(allow)".utf8) }
     static func mac(_ secret: Data, _ label: String, _ parts: [Data]) -> Data { Data(HMAC<SHA256>.authenticationCode(for: parts.reduce(Data(label.utf8)) { $0 + withUnsafeBytes(of: UInt32(clamping: $1.count).bigEndian) { Data($0) } + $1 }, using: SymmetricKey(data: secret))) }
     /// The iPhone proves it saw the Mac's code, and ties its own keys to that.
     public static func phone(_ secret: Data, host: Data, device: Data, approve: Data, unlock: Data) -> Data { mac(secret, "phone", [host, device, approve, unlock]) }

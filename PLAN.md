@@ -219,6 +219,12 @@ The security design gets a separate review after phase 1, before real videos go 
 - **Adding videos:** a paired Mac sends a video in pieces of 4 MB, each saying where it belongs, so a dropped connection goes on from what arrived. Every piece is encrypted before it touches the disk there, with a key that is only in memory; the import then reads that copy through the same sandboxed reader and removes it. That takes room for the video twice while it arrives. The library is asked first whether it already has the video. The Mac with the library can stay locked. Only iPhone-like devices with their own key may send, an Apple TV can't, and no device can touch another's transfer. An unfinished one is dropped after 12 hours, or when VideoVault quits there. Locking the sending Mac hides everything but lets the sending finish.
 - **Not there:** tags, playlists and removing videos stay on the Mac that holds the library.
 
+**How devices look after devices**
+
+- **Adding:** a paired device with the library open asks the Mac for a pairing code and shows it, square and typed. A new device that uses it waits, and both sides show the same six digits. An Apple TV can join by typing too; it has no protected keys.
+- **The yes:** a signature from a Secure Enclave key behind biometrics. It names the new or removed device and the request, so it counts once and for nothing else. The device that asks signs itself. One without biometrics passes the question to the paired iPhones and iPads. Nobody can confirm their own removal, and an Apple TV can't remove the only iPhone.
+- **Removing:** cuts off at once and changes the library key, as in Settings › Devices on the Mac. Renaming needs only the open library; the kind of device is kept apart from its name.
+
 **Settings sync:** Macs share a file in iCloud Drive; iPhone, iPad and Vision Pro use iCloud's key-value store. Last change wins. Import location, serving, addresses and volume stay on each device.
 
 ## 11. Main risks

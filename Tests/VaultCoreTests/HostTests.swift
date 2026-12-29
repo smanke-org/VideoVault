@@ -154,6 +154,40 @@ func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); ret
         let _: UnlockTicket = try await mac.call("/unlock/help"); try? await Task.sleep(for: .seconds(18)); let w: Waiting = try await r.phoneLink.call("/waiting"); #expect(w.asks.isEmpty)
         try r.lib.removeDevice(r.phone.id); #expect(await fails { let _: UnlockTicket = try await mac.call("/unlock/help") }); await r.done()
     }
+    /// Any device with the library open can add and remove others, but only a protected key's yes to that very device counts.
+    @Test func devicesManageDevices() async throws {
+        let r = try HostRig(); try await r.ready(["movtext.mp4"]); let l = r.phoneLink!, k = r.keys, t = try await PhoneLink.open(l) { k }, tt = try #require(try await r.letIn().token)
+        func names() -> [String] { r.lib.devices.map(\.name).sorted() }
+        func state(_ x: HostLink, _ t: String) async throws -> InviteState { try await x.call("/s/\(t)/invite/state") }
+        func ask(_ x: HostLink, _ t: String, _ d: Data, add: Bool, elsewhere: Bool) async throws -> DeviceChange { try await x.call("/s/\(t)/change/ask", ChangeRequest(device: d, add: add, elsewhere: elsewhere)) }
+        func join(_ x: HostLink, _ t: String, _ me: LinkIdentity, _ keys: PhoneKeys, _ name: String, tv: Bool = false) async throws -> (InviteState, Task<Paired, Error>) {
+            let i: Invite = try await x.call("/s/\(t)/invite/start"); var c: HostCode = try #require(LinkCode.read(i.code, "host")); #expect(TypedCode.read(i.typed).map(TypedCode.secret) == c.secret); c.hosts = ["127.0.0.1"]; let code = c
+            let p = Task { try await PhoneLink.pair(code, me: me, name: name, keys: keys, tv: tv) }; #expect(await until(5) { r.host.newPhone != nil }); await r.lib.refreshLocations(); try r.lib.rate([r.lib.videos[0].id], r.lib.videos[0].rating == 3 ? 4 : 3); try? await Task.sleep(for: .milliseconds(100)); let s = try await state(x, t); #expect(s.check == PhoneLink.check(code, me: me, keys: keys) && s.name == name && s.device == me.id); return (s, p)
+        }
+        let list: [DeviceInfo] = try await r.tvLink.call("/s/\(tt)/devices"); #expect(list.map(\.name) == ["Test iPhone", "Den TV"] && list.allSatisfy(\.connected))
+        // An iPhone adds an iPad with its own key. A stranger's signature, or one for another request, doesn't.
+        let pad = try LinkIdentity(.init()), padKeys = SoftKeys(); #expect(await fails { _ = try await ask(l, t, pad.id, add: true, elsewhere: false) }); let (_, p) = try await join(l, t, pad, padKeys, "Den iPad"); #expect(try await !state(r.tvLink, tt).isOn)
+        #expect(await fails { _ = try await ask(r.tvLink, tt, pad.id, add: true, elsewhere: true) }); #expect(await fails { let _: Invite = try await r.tvLink.call("/s/\(tt)/invite/start") })
+        let old = try await ask(l, t, r.tv.id, add: false, elsewhere: false), c = try await ask(l, t, pad.id, add: true, elsewhere: false); #expect(await fails { try await PhoneLink.answer(c, allow: true, l, keys: SoftKeys()) }); #expect(await fails { try await PhoneLink.answer(old, allow: true, l, keys: k) })
+        var other = c; other.add = false; #expect(await fails { try await PhoneLink.answer(other, allow: true, l, keys: k) }); other = c; other.device = r.tv.id; #expect(await fails { try await PhoneLink.answer(other, allow: true, l, keys: k) }); #expect(names() == ["Den TV", "Test iPhone"])
+        try await PhoneLink.answer(c, allow: true, l, keys: k); let padLink = r.local(try await p.value).link(pad); #expect(names() == ["Den TV", "Den iPad", "Test iPhone"]); #expect(await fails { try await PhoneLink.answer(c, allow: true, l, keys: k) }); let pt = try await PhoneLink.open(padLink) { padKeys }
+        // An Apple TV has no key: it asks on the iPhones, and can't say yes itself. The new device types the code and is a TV too.
+        let tv2 = try LinkIdentity(.init()); let (s2, p2) = try await join(r.tvLink, tt, tv2, TVKeys(), "Attic TV", tv: true); let c2 = try await ask(r.tvLink, tt, try #require(s2.device), add: true, elsewhere: true); #expect(await fails { try await PhoneLink.answer(c2, allow: true, r.tvLink, keys: k) })
+        var w: Waiting = try await l.call("/waiting"); #expect(w.changes == [c2] && c2.check == s2.check && c2.byName == "Den TV"); try await PhoneLink.answer(c2, allow: true, padLink, keys: padKeys); let r2: ChangeResult = try await r.tvLink.call("/s/\(tt)/change/\(c2.id)"); #expect(r2.allowed == true)
+        _ = try await p2.value; #expect(r.lib.devices.first { $0.id == tv2.id }?.kind == .tv); w = try await l.call("/waiting"); #expect(w.changes?.isEmpty == true)
+        // A no refuses the newcomer.
+        let (s3, p3) = try await join(r.tvLink, tt, try LinkIdentity(.init()), SoftKeys(), "Nobody"); let c3 = try await ask(r.tvLink, tt, s3.device!, add: true, elsewhere: true); try await PhoneLink.answer(c3, allow: false, l, keys: k); #expect(await fails { _ = try await p3.value }); #expect(!names().contains("Nobody"))
+        // Removing cuts off at once, also for one that has the library open. Nobody confirms their own removal, or removes themselves.
+        let c4 = try await ask(r.tvLink, tt, pad.id, add: false, elsewhere: true); #expect(await fails { try await PhoneLink.answer(c4, allow: true, padLink, keys: padKeys) }); try await PhoneLink.answer(c4, allow: true, l, keys: k); #expect(!names().contains("Den iPad"))
+        #expect(await fails { let _: RemoteLibrary = try await padLink.call("/s/\(pt)/library") }); #expect(await fails { _ = try await PhoneLink.open(padLink) { padKeys } }); #expect(await fails { _ = try await ask(l, t, r.phone.id, add: false, elsewhere: false) })
+        #expect(await fails { _ = try await ask(r.tvLink, tt, r.phone.id, add: false, elsewhere: true) })   // the only iPhone left can't be removed from a TV
+        let c5 = try await ask(l, t, r.tv.id, add: false, elsewhere: false); try await PhoneLink.answer(c5, allow: true, l, keys: k); #expect(names() == ["Attic TV", "Test iPhone"]); #expect(await fails { let _: Hello = try await r.tvLink.call("/hello") })
+        // Any device can be renamed from another. Its symbol stays, also when the new name sounds like something else.
+        try await l.send("/s/\(t)/rename", DeviceName(device: tv2.id, name: "  Mom's iPad (Mac)\n")); try await l.send("/s/\(t)/rename", DeviceName(device: r.phone.id, name: "Vision (Mac)")); try await l.send("/s/\(t)/rename", DeviceName(device: tv2.id, name: " ")); let now: [DeviceInfo] = try await l.call("/s/\(t)/devices")
+        #expect(Set(now.map(\.name)) == ["Mom's iPad (Mac)", "Vision (Mac)"] && now.first { $0.id == tv2.id }?.symbol == "appletv" && now.first { $0.id == r.phone.id }?.symbol == "iphone"); #expect(r.lib.devices.allSatisfy { !$0.isMac }); #expect(await fails { try await l.send("/s/\(t)/rename", DeviceName(device: r.tv.id, name: "Gone")) })
+        // The library still opens for who stayed. A device that leaves takes its code along.
+        r.lib.lock(); await r.lib.settle(); let t9 = try await PhoneLink.open(l) { k }; let _: Invite = try await l.call("/s/\(t9)/invite/start"); #expect(r.host.code != nil); r.host.end(try #require(r.host.sessions.first).id); #expect(r.host.code == nil); await r.done()
+    }
     /// A device without a camera types the code. It finds the Mac by it, and nothing answers a wrong or old one.
     @Test func typedCodesPair() async throws {
         #expect(TypedCode.read("abcd-efgh jkmn") == "ABCDEFGHJKMN"); #expect(TypedCode.read("ABCD") == nil); #expect(TypedCode.read("ABCDEFGHJKM0") == nil); #expect(TypedCode.shown("ABCDEFGHJKMN") == "ABCD-EFGH-JKMN")

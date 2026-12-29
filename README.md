@@ -14,7 +14,14 @@ Needs macOS 27 on Apple silicon.
 2. Open VideoVault and create a library, or choose Play from Another Mac.
 3. It updates itself from this page. Choose how in Settings › General.
 
-The iPhone, iPad, Apple TV and Vision Pro apps aren't in the download. They're built from source with your own Apple developer account.
+| Device | Install |
+| --- | --- |
+| Mac | [Download](https://github.com/smanke-org/VideoVault/releases/latest/download/VideoVault.dmg) |
+| iPhone and iPad | [Install guide](INSTALL.md#iphone-and-ipad) |
+| Apple TV | [Install guide](INSTALL.md#apple-tv) |
+| Apple Vision Pro | [Install guide](INSTALL.md#apple-vision-pro) |
+
+Only the Mac app is a ready-made download. The others are built and installed with one command, signed with your own Apple Developer account.
 
 ## What works now
 
@@ -33,6 +40,7 @@ The iPhone, iPad, Apple TV and Vision Pro apps aren't in the download. They're b
 - **Vision Pro:** open the library with Optic ID and play in the system's player, in a window or an environment. Pairs with a typed code.
 - **Apple TV:** browse, rate and play from the Mac over an encrypted connection. Each session is approved with Face ID on the iPhone, which the TV can notify. A backup PIN is optional. Nothing is stored on the TV.
 - **Other Macs:** a Mac can play from the one that holds the library instead of holding its own. It pairs with a typed code and opens with Touch ID. Without it, a paired iPhone or iPad, or an Apple Watch, approves instead; the login password never does. Nothing is stored there. It can also send its own videos to the library, encrypted all the way, and goes on by itself after a dropped connection.
+- **Devices look after devices:** any device with the library open can add another with a QR code or a typed code, and remove the ones you no longer use. You confirm each change with Face ID, Touch ID or Optic ID; an Apple TV, or a Mac without Touch ID, asks a paired iPhone or iPad. A removed device is cut off at once.
 - **Sound:** every video starts muted, with an Unmute button on the picture.
 - **Settings sync:** settings follow you through iCloud. Only settings: never anything about the library, where it is, or which devices are paired.
 - **Command line and MCP:** `videovault status | lock | show | sync`. Nothing in it tells about the videos, and it can't unlock.
@@ -66,7 +74,7 @@ CONFIG=Release Tools/build_devices.sh device
 Tools/test.sh
 ```
 
-`Tools/snap.sh <folder>` walks a test build through every screen with a throwaway library and saves pictures. `Tools/sim.sh <video>` pairs, unlocks and plays with a simulated iPhone and Apple TV; `DEVICE=<id>` uses a real Apple TV. `Tools/sim-mac.sh <video> <folder>` has one Mac copy play from another. `Tools/sim-phone.sh <video>` opens the library and plays on a simulated iPhone or iPad. `NET="1500 120 20-35"` puts it on a 1.5 Mbps line with a 120 ms round trip and an outage. `STAY=1` leaves either one running for trying by hand.
+`Tools/snap.sh <folder>` walks a test build through every screen with a throwaway library and saves pictures. `Tools/sim.sh <video>` pairs, unlocks and plays with a simulated iPhone and Apple TV; `DEVICE=<id>` uses a real Apple TV. `Tools/sim-mac.sh <video> <folder>` has one Mac copy play from another. `Tools/sim-devices.sh <video>` has simulated devices add and remove each other. `Tools/sim-phone.sh <video>` opens the library and plays on a simulated iPhone or iPad. `NET="1500 120 20-35"` puts it on a 1.5 Mbps line with a 120 ms round trip and an outage. `STAY=1` leaves either one running for trying by hand.
 
 ## Layout
 

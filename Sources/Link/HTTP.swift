@@ -101,7 +101,7 @@ public actor HostLink {
         // Reading what's in the library can go over a connection that's already there, which saves several round trips on a slow way.
         let again = body == nil && path.hasPrefix("/s/") && !path.hasSuffix("/lock")
         if again, let s = spare() { do { return try await ask(s, path, nil, keep: true, patience: 6) } catch let e as LinkError { if case .unreachable = e {} else { throw e } } catch { try Task.checkCancellation() } }
-        return try await ask(try await connect(), path, body, keep: again, patience: 45)
+        return try await ask(try await connect(), path, body, keep: again, patience: path == "/pair/phone" ? 130 : 45)   // someone has to say yes to a new device first
     }
     private func ask(_ s: HTTPStream, _ path: String, _ body: Data?, keep k: Bool, patience: Double) async throws -> Data {
         var good = false; defer { if good, k { keep(s) } else { s.c.cancel() } }; s.patience = patience

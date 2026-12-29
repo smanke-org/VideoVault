@@ -22,6 +22,8 @@ import SwiftUI
     public static func testSent() -> [String] { model.sender.items.map { "\($0.phase)" } }
     /// Set by the app: the same panel as for importing here.
     public static var choose: () -> Void = {}
+    /// Opens the app's Settings window.
+    public static var settings: () -> Void = {}
     public static func toggle() { if let p = model.playing { if p.paused { p.player.play() } else { p.player.pause() } } }
     public static func skip(_ s: Double) { model.playing?.skip(s) }
     public static var videoCount: Int { model.library?.videos.count ?? 0 }
@@ -36,6 +38,7 @@ import SwiftUI
         return model.library?.videos.first?.poster != v.poster
     }
     public static var testPictures: Int { model.library?.videos.count { $0.poster != nil } ?? 0 }
+    public static func testDevices() { model.managing = true }
     public static func testUnmute() { model.playing?.unmute() }
     public static var testDone: Bool { model.playing == nil }
     /// `back` is for a Mac that would rather hold a library itself.
@@ -45,6 +48,7 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
     func seek(_ t: Double) { let x = min(max(0, t), max(0, video.duration - 0.5)); time = x; player.seek(to: CMTime(seconds: x, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) } }
 
 @MainActor final class ClientModel: LibraryModel {
+    @Published var managing = false   // looking after the other devices
     @Published var isPaired = false
     @Published var isOpen = false
     @Published var busy: String?
@@ -100,6 +104,12 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
         }
         throw LinkError.failed("Nobody answered. Try again with VideoVault open on your iPhone or iPad.")
     }
+    /// Asks for Touch ID, or for a yes on the Apple Watch. Nil means an iPhone has to answer instead.
+    static func confirm(_ why: String) async throws -> PhoneKeys? {
+        let why = why.prefix(1).lowercased() + why.dropFirst()   // macOS puts it in the middle of a sentence
+        if TouchKeys.opens(.touch) { do { return try await TouchKeys.confirmed(.touch, why: why) } catch is TouchKeys.Changed { return nil } }
+        return TouchKeys.opens(.watch) ? try? await TouchKeys.confirmed(.watch, why: why) : nil
+    }
     func cancelAsking() { stopAsking = true }
     /// Once this Mac is let in, it gets keys for every way that works here. The library learns them before they're stored.
     private func renew(_ link: HostLink, _ t: String, dead: Bool, used: TouchKeys?) {
@@ -108,7 +118,7 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
             var n = try TouchKeys.make(plain: dead); if !dead, let used, !used.vouches(for: n) { n = try TouchKeys.make(plain: true); guard used.vouches(for: n) else { return } }   // never swaps working keys for ones that don't
             let k = try n.keys; try await link.send("/s/\(t)/keys", NewKeys(approve: k.approve, unlock: k.unlock)); n.store(); Debug.log("NEW KEYS") } catch { Debug.log("KEYS \(error)") } }
     }
-    override func closed(_ why: String?) { super.closed(why); isOpen = false; PlayFromMac.onPlaying(false, .zero) }
+    override func closed(_ why: String?) { super.closed(why); isOpen = false; managing = false; PlayFromMac.onPlaying(false, .zero) }
     func unpair() { sender.forget(); if isOpen { closed(nil) }; Store.reset(); link = nil; isPaired = false; me = try? Store.identity() }
 }
 
@@ -141,7 +151,7 @@ private struct PairPage: View {
         Page(symbol: "macbook.and.iphone", title: "Play from Another Mac") {
             if let c = model.check { Text(c).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit()); Text(model.busy ?? "").foregroundStyle(.secondary) }
             else {
-                Text("On the Mac that holds your library, open VideoVault, then Settings › Devices, and click Pair a Device. Type the code it shows here.").foregroundStyle(.secondary)
+                Text("On the Mac that holds your library, open VideoVault, then Settings › Devices, and click Pair a Device. Or choose Devices › Add a Device in VideoVault on any device that's already paired. Type the code it shows here.").foregroundStyle(.secondary)
                 TextField("Code", text: $code, prompt: Text("ABCD-EFGH-JKLM")).font(.title2.monospaced()).textFieldStyle(.roundedBorder).multilineTextAlignment(.center).frame(width: 260).autocorrectionDisabled().onSubmit { model.pair(code, address: address) }
                 TextField("Address", text: $address, prompt: Text("That Mac's address (optional)")).textFieldStyle(.roundedBorder).multilineTextAlignment(.center).frame(width: 260).autocorrectionDisabled().help("Only needed when the Macs can't find each other, for example 10.0.1.20")
                 HStack { Button("Back", action: back); Button("Pair") { model.pair(code, address: address) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(TypedCode.read(code) == nil) }.disabled(model.busy != nil)
@@ -150,6 +160,11 @@ private struct PairPage: View {
             if let n = model.note { Label(n, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
         }
     }
+}
+private struct ClientDevices: View {
+    @StateObject private var desk: DeviceDesk
+    init(model: ClientModel) { _desk = StateObject(wrappedValue: DeviceDesk(model) { try await ClientModel.confirm($0) }) }
+    var body: some View { DevicesView(desk: desk, confirms: TouchKeys.opens(.touch) ? "Touch ID" : TouchKeys.opens(.watch) ? "your Apple Watch or iPhone" : nil).task { await desk.test() } }
 }
 private struct ClosedPage: View {
     let back: () -> Void
@@ -191,7 +206,8 @@ struct ClientLibrary: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { if !sender.items.isEmpty { VStack(spacing: 0) { Divider(); SendPanel(sender: sender) }.background(.bar) } }
             .overlay { if targeted { RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
             .dropDestination(for: URL.self) { u, _ in PlayFromMac.send(u); return true } isTargeted: { targeted = $0 }
-            .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)") }
+            .searchable(text: $search, prompt: "Titles and tags").toolbar { Button { model.managing = true } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.help("Add or remove devices that play from this library"); Button { PlayFromMac.choose() } label: { Label("Import", systemImage: "plus") }.help("Send videos to the library on the other Mac"); Button { PlayFromMac.lock() } label: { Label("Lock", systemImage: "lock") }.help("Lock Now (⌃⌘L)"); Button { PlayFromMac.settings() } label: { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)") }
+            .sheet(isPresented: $model.managing) { VStack(spacing: 0) { ClientDevices(model: model); Divider(); HStack { Spacer(); Button("Done") { model.managing = false }.keyboardShortcut(.defaultAction) }.padding(14) }.frame(width: 520, height: 480) }
         }
     }
     private func grid(_ v: [RemoteVideo]) -> some View { Group { if v.isEmpty { ContentUnavailableView("No Videos", systemImage: "film") .padding(.top, 60) } else { cards(v).padding(20) } } }

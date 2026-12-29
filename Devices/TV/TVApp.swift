@@ -28,16 +28,22 @@ struct PlayerView: View {
 
 struct PairView: View {
     @EnvironmentObject var model: TVModel
+    @State private var typing = false
+    @State private var code = ""
     var body: some View {
-        HStack(spacing: 90) {
+        if let j = model.joining {
+            VStack(spacing: 40) { if let n = model.check { Text(n).font(.system(size: 110, weight: .bold, design: .rounded).monospacedDigit()) } else { ProgressView() }; Text(j).font(.title3).multilineTextAlignment(.center).frame(maxWidth: 1000); Button("Cancel") { model.pair() } }
+        } else { HStack(spacing: 90) {
             if let c = model.code, let i = codeImage(LinkCode.text(c, "tv")) { Image(uiImage: i).interpolation(.none).resizable().frame(width: 460, height: 460).padding(30).background(.white, in: .rect(cornerRadius: 30)).accessibilityLabel("Pairing code") }
             VStack(alignment: .leading, spacing: 30) {
                 Text("Pair This Apple TV").font(.title2.bold())
                 Text("1. On your iPhone, open VideoVault. If it isn't paired yet, pair it with your Mac first.\n\n2. Choose Add Apple TV and scan this code.\n\n3. Keep this screen open until it finishes.").foregroundStyle(.secondary)
                 Text("The Mac has to be on the same network, with its library unlocked.").font(.callout).foregroundStyle(.secondary)
                 if let n = model.note { Text(n).foregroundStyle(.orange) }
-                Button("New Code") { model.pair() }
+                HStack(spacing: 24) { Button("New Code") { model.pair() }; Button("Type a Code Instead") { code = ""; typing = true } }
             }.frame(maxWidth: 800, alignment: .leading)
+        }
+        .alert("Type a Code", isPresented: $typing) { TextField("ABCD-EFGH-JKLM", text: $code).autocorrectionDisabled(); Button("Pair") { model.typed(code) }; Button("Cancel", role: .cancel) {} } message: { Text("On a device that's already paired, choose Devices › Add a Device. Or on the Mac that holds the library, choose Settings › Devices › Pair a Device. Type the code shown with the square one.") }
         }
     }
 }
@@ -81,7 +87,7 @@ struct BrowseView: View {
                     if l.videos.isEmpty { ContentUnavailableView("No Videos Yet", systemImage: "film.stack", description: Text("Import videos with VideoVault on your Mac.")) } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 50) {
-                                HStack { Text(appTitle).font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
+                                HStack { Text(appTitle).font(.title2.bold()); Spacer(); if let n = model.note { Text(n).font(.callout).foregroundStyle(.orange).lineLimit(1) }; NavigationLink(value: "search") { Label("Search", systemImage: "magnifyingglass") }; NavigationLink(value: "devices") { Label("Devices", systemImage: "laptopcomputer.and.iphone") }; Button { model.lock() } label: { Label("Lock", systemImage: "lock") } }.focusSection()
                                 ForEach(model.shelves) { s in Shelf(list: s) }
                                 Playlists()
                             }.padding(.bottom, 60)
@@ -89,9 +95,9 @@ struct BrowseView: View {
                     }
                 } else { VStack(spacing: 30) { ProgressView(); if let n = model.note { Text(n).foregroundStyle(.secondary) } } }
             }
-            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { _ in SearchView() }
+            .navigationDestination(for: RemoteList.self) { GridView(list: $0) }.navigationDestination(for: RemoteVideo.self) { DetailView(id: $0.id) }.navigationDestination(for: String.self) { if $0 == "devices" { let d = DeviceDesk(model) { _ in nil }; DevicesView(desk: d, confirms: nil).task { await d.test() } } else { SearchView() } }
         }
-        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n == "random" { model.randomPicture(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
+        .onChange(of: model.library?.version, initial: true) { if let l = model.library, let n = Debug.env("VV_PLAY"), !tested { tested = true; if n == "browse" {} else if n == "detail" { path.append(l.videos[0]) } else if n == "devices" || n == "invite" { path.append("devices") } else if n == "random" { model.randomPicture(l.videos[0]) } else if n != "browse" { model.play(l.videos[0], at: 0) } } }
     }
     @State private var tested = false
 }
