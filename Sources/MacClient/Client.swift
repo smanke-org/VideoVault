@@ -228,7 +228,7 @@ struct ClientCard: View {
                 .overlay(alignment: .bottomTrailing) { Text(length).font(.caption.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.6), in: .rect(cornerRadius: 5)).foregroundStyle(.white).padding(6) }
                 .overlay(alignment: .bottom) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * min(1, p / video.duration), height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                 .clipShape(.rect(cornerRadius: 10)).shadow(radius: over ? 8 : 0)
-            Text(video.title).lineLimit(2).font(.callout.weight(.medium))
+            HStack(alignment: .firstTextBaseline, spacing: 5) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 12).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }; Text(video.title).lineLimit(2).font(.callout.weight(.medium)) }
             HStack(spacing: 6) { if video.rating > 0 { Text(String(repeating: "★", count: video.rating)).foregroundStyle(.yellow) }; Text(video.available ? video.summary : "Not available").foregroundStyle(.secondary).lineLimit(1) }.font(.caption)
         }
         .opacity(video.available ? 1 : 0.5).contentShape(.rect).onTapGesture(count: 2) { model.play(video, at: nil) }.help("Double-click to play")

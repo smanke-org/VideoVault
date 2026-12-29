@@ -133,7 +133,7 @@ struct Card: View {
                     .overlay(alignment: .bottomTrailing) { Text(clock(video.duration, video.duration)).font(.caption2.monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.65), in: .capsule).foregroundStyle(.white).padding(6) }
                     .overlay(alignment: .bottomLeading) { if let p = video.position, video.duration > 0 { GeometryReader { g in Rectangle().fill(.tint).frame(width: g.size.width * p / video.duration, height: 3).frame(maxHeight: .infinity, alignment: .bottom) } } }
                     .clipShape(.rect(cornerRadius: 12)).hoverEffect().opacity(video.available ? 1 : 0.4)
-                HStack(spacing: 5) { if !video.played { Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unwatched") }; Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").labelStyle(.titleAndIcon).foregroundStyle(.yellow) } }.font(.caption)
+                HStack(spacing: 5) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 12); Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").labelStyle(.titleAndIcon).foregroundStyle(.yellow) } }.font(.caption)
             }.contentShape(.rect)
         }
         .buttonStyle(.plain)

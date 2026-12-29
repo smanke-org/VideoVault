@@ -161,7 +161,7 @@ struct Card: View {
                     .clipped().opacity(video.available ? 1 : 0.4)
             }.buttonStyle(.card).focused($focused).onPlayPauseCommand { model.play(video, at: nil) }.accessibilityLabel(video.title)
                 .contextMenu { Button("New Random Thumbnail", systemImage: "photo") { model.randomPicture(video) }.disabled(!video.available) }
-            HStack(spacing: 8) { if !video.played { Circle().fill(.tint).frame(width: 12, height: 12).accessibilityLabel("Unwatched") }; Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").foregroundStyle(.yellow) } }.font(.caption).foregroundStyle(focused ? .primary : .secondary)
+            HStack(spacing: 8) { WatchMark(position: video.position, played: video.played, finished: video.finished, size: 22); Text(video.title).lineLimit(1); Spacer(minLength: 0); if video.rating > 0 { Label("\(video.rating)", systemImage: "star.fill").foregroundStyle(.yellow) } }.font(.caption).foregroundStyle(focused ? .primary : .secondary)
         }
         .task(id: video.poster) { if let p = await model.art.picture(video, model) { picture = p } }
         .task(id: [focused ? "1" : "0", video.clip?.uuidString]) {

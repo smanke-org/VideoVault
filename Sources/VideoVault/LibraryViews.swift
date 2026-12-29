@@ -122,7 +122,7 @@ struct LibraryView: View {
     }
     private var table: some View {
         Table(shown, selection: $model.selection, sortOrder: $order) {
-            TableColumn("Title", value: \.title) { v in HStack { Text(v.title).lineLimit(1); if !model.library.isAvailable(v) { Image(systemName: "externaldrive.badge.xmark").foregroundStyle(.secondary).help("Its storage isn't connected") } }.opacity(model.library.isAvailable(v) ? 1 : 0.5) }.width(min: 160, ideal: 280)
+            TableColumn("Title", value: \.title) { v in HStack { WatchMark(position: v.position, played: v.played, finished: v.isFinished, size: 12); Text(v.title).lineLimit(1); if !model.library.isAvailable(v) { Image(systemName: "externaldrive.badge.xmark").foregroundStyle(.secondary).help("Its storage isn't connected") } }.opacity(model.library.isAvailable(v) ? 1 : 0.5) }.width(min: 160, ideal: 280)
             TableColumn("Rating", value: \.rating) { v in Stars(rating: v.rating) { n in model.attempt { try model.library.rate([v.id], n) } } }.width(min: 80, ideal: 86)
             TableColumn("Length", value: \.duration) { Text($0.length).monospacedDigit() }.width(min: 60, ideal: 70)
             TableColumn("Picture") { Text($0.resolution) }.width(min: 60, ideal: 90)
@@ -210,7 +210,7 @@ struct VideoCell: View {
                 .overlay(alignment: .topTrailing) { if !here { Image(systemName: "externaldrive.badge.xmark").padding(6).background(.black.opacity(0.65), in: .circle).foregroundStyle(.white).padding(6).help("Its storage isn't connected") } }
                 .clipShape(.rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(picked ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: picked ? 3 : 1) }
                 .onHover { pointing = $0 }
-            HStack(spacing: 4) { if !video.played { Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unwatched") }; Text(video.title).lineLimit(1) }
+            HStack(spacing: 4) { WatchMark(position: video.position, played: video.played, finished: video.isFinished, size: 12); Text(video.title).lineLimit(1) }
             Stars(rating: video.rating) { n in model.attempt { try model.library.rate([video.id], n) } }
         }
         .opacity(here ? 1 : 0.5).contentShape(.rect)
@@ -243,7 +243,7 @@ struct InfoPanel: View {
                     LabeledContent("Subtitles", value: "\(v.tracks.count { $0.kind == .subtitle && $0.stored })"); LabeledContent("Size", value: v.sizeOnDisk.formatted(.byteCount(style: .file))); LabeledContent("Added", value: v.added.formatted(date: .abbreviated, time: .shortened)); LabeledContent("Original name", value: v.originalName); LabeledContent("Stored in", value: model.library.locations.first { $0.id == v.location }?.name ?? "")
                 }
                 Section("History") {
-                    LabeledContent("Watched", value: v.played ? "Yes" : "No"); if let p = v.position { LabeledContent("Resumes at", value: Duration.seconds(p).formatted(.time(pattern: .hourMinuteSecond))) }
+                    LabeledContent("Status", value: WatchMark.name(position: v.position, played: v.played, finished: v.isFinished)); if let p = v.position { LabeledContent("Resumes at", value: Duration.seconds(p).formatted(.time(pattern: .hourMinuteSecond))) }
                     ForEach(v.plays.suffix(20).reversed()) { p in LabeledContent(p.date.formatted(date: .abbreviated, time: .shortened)) { VStack(alignment: .trailing) { Text(Duration.seconds(p.seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2))); Text(p.device).font(.caption) } } }
                 }
             }.formStyle(.grouped).task(id: v) { title = v.title; tags = v.tags.joined(separator: ", ") }
