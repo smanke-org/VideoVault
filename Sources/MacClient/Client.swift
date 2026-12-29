@@ -73,6 +73,16 @@ extension Playing { func skip(_ s: Double) { seek(player.currentTime().seconds +
         if let t = Debug.env("VV_TYPED"), !t.isEmpty, !isPaired { pair(t, address: Debug.env("VV_ADDRESS") ?? "") }
     }
     private func run(_ what: String, _ f: @escaping () async throws -> Void) { guard busy == nil else { return }; busy = what; note = nil; Task { do { try await f() } catch LAError.userCancel { } catch LAError.appCancel { } catch LAError.systemCancel { } catch { note = error.localizedDescription; Debug.log("ERROR \(error)") }; busy = nil; check = nil } }
+    /// This Mac's own code, for a paired iPhone or iPad to scan.
+    @Published var code: TVCode?
+    func offer() async {
+        while me == nil { if Task.isCancelled || note != nil { return }; try? await Task.sleep(for: .milliseconds(100)) }
+        guard let me, !isPaired, busy == nil, let new = try? TouchKeys.make(), let k = try? new.keys else { return }
+        let at = Debug.env("VV_OFFER").flatMap(NWEndpoint.Port.init).map { NWEndpoint.hostPort(host: "127.0.0.1", port: $0) }
+        let p = await TVLink.join(name: "\(Host.current().localizedName ?? "Mac") (Mac)", me: me, keys: k, at: at, local: Debug.env("VV_TOLD") != nil) { [weak self] c in if !Task.isCancelled { self?.code = c; Debug.log("CODE " + c.text) } }
+        code = nil; guard let p, !Task.isCancelled, !isPaired else { return }
+        new.store(); Store.paired = p; link = p.link(me); note = nil; isPaired = true; Debug.log("PAIRED scanned")
+    }
     /// `address` is only needed when the Macs can't find each other by themselves.
     func pair(_ code: String, address: String) {
         guard let me, let c = TypedCode.read(code) else { note = "That isn't a complete code."; return }
@@ -140,18 +150,24 @@ struct ClientRoot: View {
 }
 private struct Page<C: View>: View {
     let symbol: String, title: String; @ViewBuilder let content: C
-    var body: some View { VStack(spacing: 16) { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.tint); Text(title).font(.title.bold()); content }.multilineTextAlignment(.center).frame(maxWidth: 440).padding(40).frame(maxWidth: .infinity, maxHeight: .infinity) }
+    var body: some View { VStack(spacing: 16) { if !symbol.isEmpty { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.tint) }; Text(title).font(.title.bold()); content }.multilineTextAlignment(.center).frame(maxWidth: 440).padding(40).frame(maxWidth: .infinity, maxHeight: .infinity) }
 }
 private struct PairPage: View {
     let back: () -> Void
     @EnvironmentObject var model: ClientModel
     @State private var code = ""
     @State private var address = ""
-    var body: some View {
-        Page(symbol: "macbook.and.iphone", title: "Play from Another Mac") {
+    var body: some View { ViewThatFits(in: .vertical) { page; ScrollView { page } }.task(id: model.busy == nil) { await model.offer() } }
+    private var page: some View {
+        Page(symbol: model.code == nil ? "macbook.and.iphone" : "", title: "Play from Another Mac") {
             if let c = model.check { Text(c).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit()); Text(model.busy ?? "").foregroundStyle(.secondary) }
             else {
-                Text("On the Mac that holds your library, open VideoVault, then Settings › Devices, and click Pair a Device. Or choose Devices › Add a Device in VideoVault on any device that's already paired. Type the code it shows here.").foregroundStyle(.secondary)
+                if let c = model.code, let p = codePicture(c.text) {
+                    Image(decorative: p, scale: 1).interpolation(.none).resizable().frame(width: 200, height: 200).padding(12).background(.white, in: .rect(cornerRadius: 14)).accessibilityElement().accessibilityLabel("Pairing code")
+                    Text("On an iPhone or iPad that's already paired, open VideoVault, then Settings (the gear), choose Scan a New Device and scan this code.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Divider().frame(width: 260)
+                }
+                Text("Or type a code. On the Mac that holds your library, choose Settings › Devices › Pair a Device. On any paired device, choose Devices › Add a Device.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 TextField("Code", text: $code, prompt: Text("ABCD-EFGH-JKLM")).font(.title2.monospaced()).textFieldStyle(.roundedBorder).multilineTextAlignment(.center).frame(width: 260).autocorrectionDisabled().onSubmit { model.pair(code, address: address) }
                 TextField("Address", text: $address, prompt: Text("That Mac's address (optional)")).textFieldStyle(.roundedBorder).multilineTextAlignment(.center).frame(width: 260).autocorrectionDisabled().help("Only needed when the Macs can't find each other, for example 10.0.1.20")
                 HStack { Button("Back", action: back); Button("Pair") { model.pair(code, address: address) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(TypedCode.read(code) == nil) }.disabled(model.busy != nil)

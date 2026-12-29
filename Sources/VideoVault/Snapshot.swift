@@ -33,6 +33,10 @@ enum Snapshot {
     /// This copy plays from the one that serves: its pages, then a video, locked at the end.
     static func client(_ out: URL) async {
         setvbuf(stdout, nil, _IONBF, 0); let w = MainWindow.shared.window
+        if e("VV_JOIN") != nil {   // waits until its own code has been scanned
+            try? await Task.sleep(for: .seconds(2)); await window(w, "30-client-pair", out); for _ in 0..<600 where !PlayFromMac.isPaired { try? await Task.sleep(for: .milliseconds(200)) }
+            PlayFromMac.testOpen(); for _ in 0..<100 where PlayFromMac.videoCount == 0 { try? await Task.sleep(for: .milliseconds(200)) }; print("CLIENT open \(PlayFromMac.isOpen) videos \(PlayFromMac.videoCount)"); return
+        }
         if e("VV_TYPED") == nil { await window(w, "30-client-pair", out); return }
         if e("VV_NOTOUCH") != nil || e("VV_AGAIN") != nil { PlayFromMac.testOpen(); for _ in 0..<50 where !PlayFromMac.testAsking && !PlayFromMac.isOpen { try? await Task.sleep(for: .milliseconds(100)) }; print("CLIENT asking \(PlayFromMac.testAsking)"); await shot(w, "37-client-asking", out) }
         for _ in 0..<150 { if PlayFromMac.videoCount > 0 { break }; try? await Task.sleep(for: .milliseconds(200)) }

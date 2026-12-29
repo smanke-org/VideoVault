@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Apps can't use the cameras on an Apple Vision Pro, so the Mac's code is typed.
+/// Apps can't use the cameras on an Apple Vision Pro, and no other camera can see what it shows, so the Mac's code is typed.
 struct TypeCode: View {
     @EnvironmentObject var model: PhoneModel
     @State private var code = ""

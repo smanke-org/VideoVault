@@ -15,14 +15,31 @@ public enum TypedCode {
     public static func read(_ s: String) -> String? { let c = s.uppercased().filter { !$0.isWhitespace && $0 != "-" && $0 != "–" && $0 != "—" }; return c.count == 12 && c.allSatisfy(letters.contains) ? c : nil }
     public static func secret(_ s: String) -> Data { HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(s.utf8)), info: Data("VideoVault typed code".utf8), outputByteCount: 16).withUnsafeBytes { Data($0) } }
 }
-/// Shown as a code on the TV, scanned by a paired iPhone.
+/// Shown as a code on a new device, scanned by a paired iPhone or iPad. An Apple TV's code is of the kind "tv", any other's is a "device" and brings its two public keys.
 /// `hosts` and `port` are where the TV itself listens, so the iPhone can tell it which Mac it now belongs to.
-public struct TVCode: Codable, Equatable { public var v = 1, name: String, id: Data, secret: Data, hosts: [String]?, port: UInt16?
-    public init(name: String, id: Data, secret: Data, hosts: [String]? = nil, port: UInt16? = nil) { self.name = name; self.id = id; self.secret = secret; self.hosts = hosts; self.port = port } }
+public struct TVCode: Codable, Equatable { public var v = 1, name: String, id: Data, secret: Data, hosts: [String]?, port: UInt16?, approve: Data?, unlock: Data?
+    public init(name: String, id: Data, secret: Data, hosts: [String]? = nil, port: UInt16? = nil, approve: Data? = nil, unlock: Data? = nil) { self.name = name; self.id = id; self.secret = secret; self.hosts = hosts; self.port = port; self.approve = approve; self.unlock = unlock }
+    public var isTV: Bool { approve == nil && unlock == nil }
+    public var text: String { isTV ? LinkCode.text(self, "tv") : "videovault:device:" + packed.base64EncodedString() }
+    public static func read(_ s: String) -> TVCode? { if let c: TVCode = LinkCode.read(s, "tv"), c.isTV { return c }; return s.hasPrefix("videovault:device:") ? Data(base64Encoded: String(s.dropFirst(18))).flatMap(TVCode.init(packed:)) : nil }
+    /// With two keys in it, JSON would make a code too dense to scan easily. So each part comes with one byte for its length, and the keys in their short form.
+    private var packed: Data {
+        func short(_ d: Data?) -> Data { d.flatMap { try? P256.Signing.PublicKey(x963Representation: $0) }?.compressedRepresentation ?? Data() }
+        var n = name; while n.utf8.count > 120 { n.removeLast() }
+        let p = port ?? 0, parts = [id, secret, short(approve), short(unlock), Data([UInt8(p >> 8), UInt8(p & 255)]), Data(n.utf8), Data((hosts ?? []).prefix(6).joined(separator: ",").utf8)]
+        return parts.reduce(Data([1])) { $0 + Data([UInt8(clamping: $1.count)]) + $1.prefix(255) }
+    }
+    private init?(packed d: Data) {
+        var b = Array(d)[...], parts: [Data] = []; guard b.popFirst() == 1 else { return nil }
+        while let n = b.popFirst() { guard b.count >= Int(n) else { return nil }; parts.append(Data(b.prefix(Int(n)))); b = b.dropFirst(Int(n)) }
+        guard parts.count == 7, parts[0].count == 32, parts[1].count == 16, parts[4].count == 2, let a = try? P256.Signing.PublicKey(compressedRepresentation: parts[2]), let u = try? P256.Signing.PublicKey(compressedRepresentation: parts[3]) else { return nil }
+        let port = UInt16(parts[4][0]) << 8 | UInt16(parts[4][1]), hosts = String(decoding: parts[6], as: UTF8.self).split(separator: ",").map(String.init)
+        self.init(name: String(decoding: parts[5], as: UTF8.self), id: parts[0], secret: parts[1], hosts: port == 0 ? nil : hosts, port: port == 0 ? nil : port, approve: a.x963Representation, unlock: u.x963Representation)
+    } }
 /// What the iPhone tells a TV it just added. Only someone who saw the TV's code can make the proof.
 public struct TVTold: Codable { public var mac: Paired, proof: Data; public init(mac: Paired, proof: Data) { self.mac = mac; self.proof = proof } }
 public enum LinkCode {
-    public static func text<T: Encodable>(_ c: T, _ kind: String) -> String { "videovault:\(kind):" + ((try? JSONEncoder().encode(c)) ?? Data()).base64EncodedString() }
+    public static func text<T: Encodable>(_ c: T, _ kind: String) -> String { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return "videovault:\(kind):" + ((try? e.encode(c)) ?? Data()).base64EncodedString() }   // sorted, so the code looks the same each time it's drawn
     public static func read<T: Decodable>(_ s: String, _ kind: String) -> T? { s.hasPrefix("videovault:\(kind):") ? Data(base64Encoded: String(s.dropFirst(12 + kind.count))).flatMap { try? JSONDecoder().decode(T.self, from: $0) } : nil }
 }
 
@@ -78,7 +95,11 @@ public enum LinkProof {
     public static func matches(_ a: Data, _ b: Data) -> Bool { a.count == b.count && zip(a, b).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0 }
 
     public static func approval(host: Data, tv: Data, request: UUID, allow: Bool) -> Data { Data("videovault-unlock|\(host.base64EncodedString())|\(tv.base64EncodedString())|\(request.uuidString)|\(allow)".utf8) }
-    public static func adding(host: Data, tv: TVCode) -> Data { Data("videovault-add|\(host.base64EncodedString())|\(tv.id.base64EncodedString())|".utf8) + linkDigest(tv.secret) + Data(tv.name.utf8) }
+    /// For a device with keys of its own, the yes counts for those keys too.
+    public static func adding(host: Data, tv: TVCode) -> Data {
+        if !tv.isTV { return Data("videovault-add-device|\(host.base64EncodedString())|\(tv.id.base64EncodedString())|\((tv.approve ?? Data()).base64EncodedString())|\((tv.unlock ?? Data()).base64EncodedString())|".utf8) + linkDigest(tv.secret) + Data(tv.name.utf8) }
+        return Data("videovault-add|\(host.base64EncodedString())|\(tv.id.base64EncodedString())|".utf8) + linkDigest(tv.secret) + Data(tv.name.utf8)
+    }
     /// The key that locks this iPhone's copy of the library key. Only the iPhone's protected key can work it out again.
     public static func wrap(_ s: SharedSecret, library: UUID) -> SymmetricKey { s.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(library.uuidString.utf8), sharedInfo: Data("VideoVault iPhone".utf8), outputByteCount: 32) }
 }

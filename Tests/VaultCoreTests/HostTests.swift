@@ -205,6 +205,26 @@ func fails(_ f: () async throws -> Void) async -> Bool { do { try await f(); ret
         try await PhoneLink.add(c, r.phoneLink, keys: r.keys); async let told = door.told(); #expect(await TVLink.tell(c, r.phoneLink)); let p = try #require(await told); #expect(p.port == r.host.port); #expect(p.hosts.contains("127.0.0.1"))
         let t: UnlockTicket = try await p.link(tv).call("/unlock/ask"), w: Waiting = try await r.phoneLink.call("/waiting"); #expect(w.asks.contains { $0.id == t.id }); door.stop(); #expect(await !TVLink.tell(c, r.phoneLink)); await r.done()
     }
+    /// A new iPhone, iPad, Mac or Vision Pro shows a code of its own. A paired iPhone scans it, and it can open the library.
+    @Test func newDevicesShowTheirOwnCode() async throws {
+        let r = try HostRig(); try await r.ready(); let at = NWEndpoint.hostPort(host: "127.0.0.1", port: .init(rawValue: r.host.port)!)
+        for told in [true, false] {   // the iPhone tells it which Mac, or it finds the Mac itself
+            let me = try LinkIdentity(.init()), keys = SoftKeys(), (codes, k) = AsyncStream<TVCode>.makeStream()
+            async let joined = TVLink.join(name: "New iPad", me: me, keys: keys, at: told ? nil : at, local: told) { k.yield($0) }
+            var it = codes.makeAsyncIterator(); let shown = try #require(await it.next()), c = try #require(TVCode.read(shown.text)); #expect(c == shown && !c.isTV && c.text == shown.text && c.text.count < 320 && LinkCode.read(c.text, "tv") as TVCode? == nil)
+            let was = r.lib.devices.count
+            var other = c; other.approve = SoftKeys().approve; let signed = try TVPairing(code: other, signature: r.keys.sign(LinkProof.adding(host: r.phoneLink.host, tv: c))); #expect(await fails { try await r.phoneLink.send("/pair/tv", signed) })   // a yes for one device's keys is no yes for others
+            #expect(await fails { try await PhoneLink.add(c, r.phoneLink, keys: SoftKeys()) }); #expect(r.lib.devices.count == was)
+            var half = c; half.unlock = nil; #expect(await fails { try await PhoneLink.add(half, r.phoneLink, keys: r.keys) })
+            try await PhoneLink.add(c, r.phoneLink, keys: r.keys); if told { #expect(await TVLink.tell(c, r.phoneLink)) }
+            let l = r.local(try #require(await joined)).link(me); #expect(try await !PhoneLink.open(l) { keys }.isEmpty); #expect(r.lib.devices.last?.kind == .phone && r.lib.devices.count == was + 1)
+            try await PhoneLink.add(c, r.phoneLink, keys: r.keys); #expect(r.lib.devices.count == was + 1); #expect(await fails { try await PhoneLink.add(other, r.phoneLink, keys: r.keys) })   // twice is fine, other keys aren't
+        }
+        for bad in ["videovault:device:", "videovault:device:AQ==", "videovault:device:Af8A", "videovault:device:" + randomBytes(200).base64EncodedString()] { #expect(TVCode.read(bad) == nil) }
+        // An unused code gives way to another, and a cancelled one lets go.
+        let me = try LinkIdentity(.init()), (codes, k) = AsyncStream<TVCode>.makeStream(), t = Task { await TVLink.join(name: "Old", me: me, keys: SoftKeys(), local: true, life: 0.3) { k.yield($0) } }
+        var it = codes.makeAsyncIterator(); let a = await it.next(), b = await it.next(); #expect(a?.secret != b?.secret && a?.id == b?.id); t.cancel(); #expect(await t.value == nil); await r.done()
+    }
     /// A TV is told about a PIN only when one is set and would work.
     @Test func pinIsOfferedOnlyWhenSet() async throws {
         let r = try HostRig(); try await r.ready(); func offered() async throws -> Bool? { try await (r.tvLink.call("/unlock/ask") as UnlockTicket).pin }

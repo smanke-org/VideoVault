@@ -34,10 +34,10 @@ struct PairView: View {
         if let j = model.joining {
             VStack(spacing: 40) { if let n = model.check { Text(n).font(.system(size: 110, weight: .bold, design: .rounded).monospacedDigit()) } else { ProgressView() }; Text(j).font(.title3).multilineTextAlignment(.center).frame(maxWidth: 1000); Button("Cancel") { model.pair() } }
         } else { HStack(spacing: 90) {
-            if let c = model.code, let i = codeImage(LinkCode.text(c, "tv")) { Image(uiImage: i).interpolation(.none).resizable().frame(width: 460, height: 460).padding(30).background(.white, in: .rect(cornerRadius: 30)).accessibilityLabel("Pairing code") }
+            if let c = model.code, let i = codeImage(c.text) { Image(uiImage: i).interpolation(.none).resizable().frame(width: 460, height: 460).padding(30).background(.white, in: .rect(cornerRadius: 30)).accessibilityLabel("Pairing code") }
             VStack(alignment: .leading, spacing: 30) {
                 Text("Pair This Apple TV").font(.title2.bold())
-                Text("1. On your iPhone, open VideoVault. If it isn't paired yet, pair it with your Mac first.\n\n2. Choose Add Apple TV and scan this code.\n\n3. Keep this screen open until it finishes.").foregroundStyle(.secondary)
+                Text("1. On an iPhone or iPad that's already paired, open VideoVault, then Settings (the gear).\n\n2. Choose Scan a New Device and scan this code.\n\n3. Keep this screen open until it finishes.").foregroundStyle(.secondary)
                 Text("The Mac has to be on the same network, with its library unlocked.").font(.callout).foregroundStyle(.secondary)
                 if let n = model.note { Text(n).foregroundStyle(.orange) }
                 HStack(spacing: 24) { Button("New Code") { model.pair() }; Button("Type a Code Instead") { code = ""; typing = true } }

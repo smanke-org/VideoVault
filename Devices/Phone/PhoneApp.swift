@@ -37,18 +37,25 @@ struct Requests: View {
 
 struct PairView: View {
     @EnvironmentObject var model: PhoneModel
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         NavigationStack {
             List {
                 Status()
+                #if !os(visionOS)   // no camera can see what a Vision Pro shows
+                if let c = model.code, let p = codePicture(c.text) {
+                    Section { Image(decorative: p, scale: 1).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 280).padding(14).background(.white, in: .rect(cornerRadius: 18)).frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityElement().accessibilityLabel("Pairing code") } header: { Text("Add this \(Biometry.device)") } footer: { Text("On an iPhone or iPad that's already paired, open VideoVault, then Settings (the gear), choose Scan a New Device and scan this code. Both have to be on the same network, and the library on the Mac has to be unlocked.") }
+                }
+                #endif
                 #if os(visionOS)
                 TypeCode()
                 #else
-                Section { Button { model.scan = .mac } label: { Label("Scan the Code", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("Pair with your Mac") } footer: { Text("On the Mac that holds the library, open VideoVault, then Settings › Devices, and click Pair a Device. Or use a device that's already paired: choose Devices › Add a Device there. Both have to be on the same network.") }
+                Section { Button { model.scan = .mac } label: { Label("Scan a Code Instead", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } header: { Text("First device, or no iPhone or iPad at hand?") } footer: { Text("On the Mac that holds the library, open VideoVault, then Settings › Devices, and click Pair a Device. Or use a device that's already paired: choose Devices › Add a Device there. Both have to be on the same network.") }
                 #endif
             }
             .navigationTitle(appTitle)
             #if !os(visionOS)
+            .task(id: model.busy == nil && phase != .background) { await model.offer() }
             .sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
             #endif
         }
@@ -102,7 +109,7 @@ struct SettingsView: View {
                     else { Label("Devices", systemImage: "laptopcomputer.and.iphone").foregroundStyle(.secondary) }
                 } footer: { Text(model.isOpen ? "Add or remove the devices that play from your library." : "Open the library to add or remove devices.") }
                 #if !os(visionOS)
-                Section { Button { model.scan = .tv } label: { Label("Add Apple TV", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the Apple TV and scan the code it shows. The library on the Mac has to be unlocked.") }
+                Section { Button { model.scan = .tv } label: { Label("Scan a New Device", systemImage: "qrcode.viewfinder") }.disabled(model.busy != nil) } footer: { Text("Open VideoVault on the new iPhone, iPad, Mac or Apple TV and scan the code it shows. For an Apple Vision Pro, use Devices › Add a Device instead and type the code there. The library on the Mac has to be unlocked.") }
                 #endif
                 Section { limit("On Wi-Fi", $near); limit(Biometry.away, $away) } header: { Text("Automatic Quality") } footer: { Text("Automatic follows your connection, up to the size you choose here. 1080p can use about 4 GB an hour, 720p 2 GB and 480p 1 GB. You can pick any quality while a video plays.") }
                 Section { Toggle("Hide After Unlocking", isOn: $again) } header: { Text("Thumbnails and Titles") } footer: { Text(again ? "Thumbnails and titles are hidden each time you open the library. Tap the eye to show them." : "Thumbnails and titles stay the way you left them, also after you open the library again. Tap the eye to show or hide them.") }
@@ -114,7 +121,7 @@ struct SettingsView: View {
             #if !os(visionOS)
             .sheet(item: $model.scan) { _ in ScanView { model.scanned($0) } }
             #endif
-            .alert("Add “\(model.tv?.name ?? "")”?", isPresented: Binding(get: { model.tv != nil }, set: { if !$0 { model.tv = nil } })) { Button("Add") { if let t = model.tv { model.add(t) } }; Button("Cancel", role: .cancel) {} } message: { Text("It will be able to ask to open your library.") }
+            .alert("Add “\(model.tv?.name ?? "")”?", isPresented: Binding(get: { model.tv != nil }, set: { if !$0 { model.tv = nil } })) { Button("Add") { if let t = model.tv { model.add(t) } }; Button("Cancel", role: .cancel) {} } message: { Text(model.tv?.isTV == false ? "It will be able to open your library, play from it, and add or remove devices. Only add a device you can see in front of you." : "It will be able to ask to open your library.") }
             .confirmationDialog("Unpair this \(Biometry.device)?", isPresented: $unpairing, titleVisibility: .visible) { Button("Unpair", role: .destructive) { dismiss(); model.unpair() } } message: { Text("Also remove it from the library, under Devices on another paired device or in Settings › Devices on the Mac.") }
         }
         .onDisappear { model.good = nil }

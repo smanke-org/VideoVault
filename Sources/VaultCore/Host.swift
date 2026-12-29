@@ -199,11 +199,17 @@ import UniformTypeIdentifiers
     }
     private func pairTV(_ from: Device, _ b: TVPairing) throws {
         guard library.state == .open else { throw LinkError.refused("Unlock VideoVault on the Mac first.") }
-        guard let me, let a = from.approve, b.code.secret.count >= 16, b.code.id.count == 32, let k = try? P256.Signing.PublicKey(x963Representation: a), let s = try? P256.Signing.ECDSASignature(derRepresentation: b.signature), k.isValidSignature(s, for: LinkProof.adding(host: me.id, tv: b.code)) else { throw LinkError.refused("This iPhone isn't allowed to add an Apple TV.") }
-        guard device(b.code.id)?.kind != .phone else { throw LinkError.refused("That isn't an Apple TV.") }
-        try library.addDevice(Device(id: b.code.id, name: Self.tidyName(b.code.name, "Apple TV"), kind: .tv))
-        // The TV doesn't know this Mac yet, so it can be found for two minutes. The name says nothing.
-        tv = (b.code, Date().addingTimeInterval(120)); refreshTrust(); advertise(); lastPaired = Self.tidyName(b.code.name, "Apple TV")
+        guard let me, let a = from.approve, b.code.secret.count >= 16, b.code.id.count == 32, let k = try? P256.Signing.PublicKey(x963Representation: a), let s = try? P256.Signing.ECDSASignature(derRepresentation: b.signature), k.isValidSignature(s, for: LinkProof.adding(host: me.id, tv: b.code)) else { throw LinkError.refused("This device isn't allowed to add another one.") }
+        let known = device(b.code.id), d: Device
+        if b.code.isTV { guard known?.kind != .phone else { throw LinkError.refused("That isn't an Apple TV.") }; d = Device(id: b.code.id, name: Self.tidyName(b.code.name, "Apple TV"), kind: .tv) } else {
+            guard let a = b.code.approve, let u = b.code.unlock, a.count == 65, u.count == 65, (try? P256.Signing.PublicKey(x963Representation: a)) != nil, (try? P256.KeyAgreement.PublicKey(x963Representation: u)) != nil else { throw LinkError.refused("That code isn't complete. Show a new one on the new device.") }
+            // Scanned twice is fine. Nobody's keys are ever swapped for others this way.
+            guard known == nil || known?.kind == .phone && known?.approve == a && known?.unlock == u else { throw LinkError.refused("That device is already paired. Remove it first, then pair it again.") }
+            d = Device(id: b.code.id, name: known?.name ?? Self.tidyName(b.code.name, "iPhone"), kind: .phone, approve: a, unlock: u)
+        }
+        if known == nil || b.code.isTV { try library.addDevice(d) }
+        // The new device doesn't know this Mac yet, so it can be found for two minutes. The name says nothing.
+        tv = (b.code, Date().addingTimeInterval(120)); refreshTrust(); advertise(); lastPaired = d.name
     }
     /// Only while something is being paired can this Mac be found on the network, under a name that says nothing.
     /// Announced again now and then: the first time, macOS asks the owner about the local network, and what was announced before the answer is lost.
@@ -284,7 +290,7 @@ import UniformTypeIdentifiers
         case (.phone, "approve"): try await approve(d, body(r)); return ok
         case (.phone, "change"): try await answer(d, body(r)); return ok
         case (.phone, "pair") where p.last == "tv": try pairTV(d, body(r)); return ok
-        case (.tv, "pair") where p.last == "claim":
+        case (_, "pair") where p.last == "claim":
             guard let t = tv, t.code.id == id, let me else { return nil }; tv = (t.code, min(t.ends, Date().addingTimeInterval(15)))   // it can ask again if the answer got lost
             return try json(TVClaim(proof: LinkProof.host(t.code.secret, host: me.id, tv: id), port: port, hosts: Self.addresses(extraAddress)))
         // An iPhone asks for itself the same way, and only its own signature lets it in.

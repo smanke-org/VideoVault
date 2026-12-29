@@ -21,20 +21,9 @@ import SwiftUI
 
     func pair() {
         guard let me else { return }; work?.cancel(); screen = .pairing; note = nil
-        var s = Data(count: 16); _ = s.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
         work = Task {
-            let door = try? TVDoor(), port = await door?.start(); defer { door?.stop() }; if Task.isCancelled { return }
-            let c = TVCode(name: UIDevice.current.name, id: me.id, secret: s, hosts: port == nil ? nil : Debug.env("VV_TOLD") != nil ? ["127.0.0.1"] : LinkAddress.all(), port: port ?? nil); door?.expect(c); code = c; Debug.log("CODE " + LinkCode.text(c, "tv"))
-            var p: Paired?
-            // Test runs name the address, so this Mac's firewall has nothing to ask about.
-            if let h = Debug.env("VV_HOST"), !h.isEmpty { while p == nil, !Task.isCancelled { p = await TVLink.claim(.hostPort(host: "127.0.0.1", port: .init(h)!), c, me: me); try? await Task.sleep(for: .seconds(1)) } } else {
-                // The iPhone says which Mac it is, or this TV finds it, whichever comes first.
-                p = await withTaskGroup(of: Paired?.self) { g in
-                    if let door { g.addTask { let p = await door.told(); if p == nil { while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) } }; return p } }
-                    if Debug.env("VV_TOLD") == nil { g.addTask { await TVLink.find(c, me: me) } }
-                    for await p in g { g.cancelAll(); return p }; return nil
-                }
-            }
+            let at = Debug.env("VV_HOST").flatMap(NWEndpoint.Port.init).map { NWEndpoint.hostPort(host: "127.0.0.1", port: $0) }
+            let p = await TVLink.join(name: UIDevice.current.name, me: me, at: at, local: Debug.env("VV_TOLD") != nil) { [weak self] c in if !Task.isCancelled { self?.code = c; Debug.log("CODE " + c.text) } }
             guard let p, !Task.isCancelled else { return }
             Store.paired = p; code = nil; link = p.link(me); screen = .locked; Debug.log("PAIRED"); ask()
         }

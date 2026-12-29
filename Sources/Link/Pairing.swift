@@ -104,6 +104,24 @@ public final class TVDoor: @unchecked Sendable {
 }
 
 public enum TVLink {
+    /// Shows a code on this new device until a paired iPhone or iPad has scanned it and the Mac is known. A code lasts ten minutes, then another takes its place.
+    /// `at` and `local` are for test runs, so this Mac's firewall has nothing to ask about.
+    public static func join(name: String, me: LinkIdentity, keys: PhoneKeys? = nil, at: NWEndpoint? = nil, local: Bool = false, life: Double = 600, show: @MainActor @Sendable (TVCode) -> Void) async -> Paired? {
+        while !Task.isCancelled {
+            var s = Data(count: 16); guard s.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess else { return nil }
+            let door = try? TVDoor(), port = await door?.start() ?? nil; defer { door?.stop() }; if Task.isCancelled { return nil }
+            let c = TVCode(name: name, id: me.id, secret: s, hosts: port == nil ? nil : local ? ["127.0.0.1"] : LinkAddress.all(), port: port, approve: keys?.approve, unlock: keys?.unlock); door?.expect(c); await show(c)
+            // The iPhone says which Mac it is, or this device finds it, whichever comes first.
+            let p = await withTaskGroup(of: Paired?.self) { g in
+                g.addTask { try? await Task.sleep(for: .seconds(life)); return nil }
+                if let door { g.addTask { let p = await door.told(); if p == nil { while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) } }; return p } }
+                if let at { g.addTask { while !Task.isCancelled { if let p = await claim(at, c, me: me) { return p }; try? await Task.sleep(for: .seconds(1)) }; return nil } } else if !local { g.addTask { await find(c, me: me) } }
+                let p = await g.next() ?? nil; g.cancelAll(); return p
+            }
+            if let p { return Task.isCancelled ? nil : p }
+        }
+        return nil
+    }
     /// Tells a TV which Mac it belongs to. False when the TV couldn't be reached.
     public static func tell(_ code: TVCode, _ l: HostLink) async -> Bool {
         guard let port = code.port.flatMap(NWEndpoint.Port.init(rawValue:)), let hosts = code.hosts else { return false }

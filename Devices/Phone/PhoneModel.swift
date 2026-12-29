@@ -79,7 +79,7 @@ import SwiftUI
     func scanned(_ s: String) {
         scan = nil; note = nil; good = nil
         if let c: HostCode = LinkCode.read(s, "host") { pair(c) }
-        else if let c: TVCode = LinkCode.read(s, "tv") { if !isPaired { note = "Pair this \(Biometry.device) with your Mac first." } else if Debug.env("VV_AUTO") != nil { add(c) } else { tv = c } }
+        else if let c: TVCode = TVCode.read(s) { if !isPaired { note = "Pair this \(Biometry.device) with your Mac first." } else if Debug.env("VV_AUTO") != nil { add(c) } else { tv = c } }
         else { note = "That isn't a VideoVault code." }
     }
     private func run(_ what: String, _ f: @escaping () async throws -> Void) { guard busy == nil else { return }; busy = what; note = nil; good = nil; Task { do { try await f() } catch LAError.userCancel { } catch LAError.appCancel { } catch LAError.systemCancel { } catch { note = error.localizedDescription; Debug.log("ERROR \(error)") }; busy = nil } }
@@ -91,7 +91,21 @@ import SwiftUI
         let p = try await PhoneLink.pair(c, me: me, name: UIDevice.current.name, keys: k); Store.paired = p; link = p.link(me); isPaired = true; good = nil; Debug.log("PAIRED")
     }
     @Published var check: String?
-    func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: FaceKeys.confirmed("Add \(c.name)")); let told = await TVLink.tell(c, link); good = told ? "\(c.name) is paired. It asks to be let in next." : "The Mac has added \(c.name). If the TV still shows its code after a minute, choose New Code there and scan it again, with both on the same network."; Debug.log("ADDED told \(told)") } }
+    /// This new device's own code, for a paired iPhone or iPad to scan.
+    @Published var code: TVCode?
+    private var made = false
+    func offer() async {
+        while me == nil { if Task.isCancelled { return }; try? await Task.sleep(for: .milliseconds(100)) }
+        guard let me, !isPaired, busy == nil else { return }
+        do {
+            try await FaceKeysCheck.available(); if Task.isCancelled { return }; if !made { try FaceKeys.make(); made = true }; let k = try FaceKeys()
+            let at = Debug.env("VV_PORT").flatMap(NWEndpoint.Port.init).map { NWEndpoint.hostPort(host: "127.0.0.1", port: $0) }
+            let p = await TVLink.join(name: UIDevice.current.name, me: me, keys: k, at: at, local: Debug.env("VV_TOLD") != nil) { [weak self] c in if !Task.isCancelled { self?.code = c; Debug.log("CODE " + c.text) } }
+            code = nil; guard let p, !Task.isCancelled, !isPaired else { return }
+            Store.paired = p; link = p.link(me); note = nil; isPaired = true; Debug.log("PAIRED scanned")
+        } catch { code = nil; if !Task.isCancelled { note = error.localizedDescription } }
+    }
+    func add(_ c: TVCode) { tv = nil; run("Adding…") { [self] in guard let link else { return }; try await PhoneLink.add(c, link, keys: FaceKeys.confirmed("Add \(c.name)")); let told = await TVLink.tell(c, link); good = told ? c.isTV ? "\(c.name) is paired. It asks to be let in next." : "\(c.name) is paired." : "The Mac has added \(c.name). If it still shows its code after a minute, scan it again, with both on the same network."; Debug.log("ADDED told \(told)") } }
     func answer(_ a: Waiting.Ask, _ yes: Bool) {
         asked = true   // it was opened for the TV, so it doesn't go on to ask for itself
         run(yes ? "Unlocking…" : "Refusing…") { [self] in
@@ -99,6 +113,6 @@ import SwiftUI
             try await PhoneLink.answer(a, allow: yes, w, link, keys: FaceKeys.confirmed(yes ? "Unlock \(a.name)" : "Refuse \(a.name)")); waiting = nil; good = yes ? "\(a.name) is unlocked." : "\(a.name) was refused."; Debug.log(yes ? "APPROVED" : "REFUSED")
         }
     }
-    func unpair() { poll?.cancel(); leave(); isOpen = false; Store.reset(); me = try? Store.identity(); link = nil; isPaired = false; waiting = nil; note = nil; good = nil; resume() }
+    func unpair() { poll?.cancel(); made = false; leave(); isOpen = false; Store.reset(); me = try? Store.identity(); link = nil; isPaired = false; waiting = nil; note = nil; good = nil; resume() }
 }
 enum FaceKeysCheck { static func available() async throws { var e: NSError?; if !LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &e) { throw LinkError.failed("Turn on \(Biometry.name) in Settings first. VideoVault needs it to protect this \(Biometry.device)'s keys.") } } }
